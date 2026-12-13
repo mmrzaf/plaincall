@@ -1161,7 +1161,8 @@ video {
   color: var(--muted);
 }
 
-.hand-mark {
+.hand-mark,
+.lower-hand {
   display: grid;
   color: var(--warn);
 }

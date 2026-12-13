@@ -177,7 +177,11 @@ class PersonRow {
       ? h('button', { class: 'icon-btn', type: 'button', title: 'Mute microphone', onclick: () => actions.mute(participant) }, icon('micOff', 18))
       : null;
     this.lowerButton = canModerate
-      ? h('button', { class: 'icon-btn', type: 'button', title: 'Lower hand', hidden: true, onclick: () => actions.lowerHand(participant) }, icon('hand', 18))
+      ? h(
+          'button',
+          { class: 'icon-btn lower-hand', type: 'button', title: 'Hand raised. Lower it', hidden: true, onclick: () => actions.lowerHand(participant) },
+          icon('hand', 18),
+        )
       : null;
     this.removeButton = canModerate
       ? h('button', { class: 'icon-btn danger', type: 'button', title: 'Remove from call', onclick: () => actions.remove(participant) }, icon('userX', 18))
@@ -200,7 +204,8 @@ class PersonRow {
     setText(this.avatar, initials(name));
     setText(this.name, this.local ? `${name} (you)` : name);
     this.host.hidden = participant.attributes['role'] !== 'member';
-    this.handMark.hidden = !hand;
+    // A host's Lower hand button shows the raised hand itself.
+    this.handMark.hidden = !hand || this.lowerButton !== null;
     if (this.lowerButton) {
       if (!hand && document.activeElement === this.lowerButton) this.removeButton?.focus();
       this.lowerButton.hidden = !hand;
