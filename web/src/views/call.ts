@@ -12,7 +12,20 @@ import {
   Track,
   setLogLevel,
 } from 'livekit-client';
-import { ApiError, endRoom, muteGuests, muteParticipant, removeParticipant, setRoomLocked, type JoinGrant } from '../api';
+import {
+  ApiError,
+  answerKnock,
+  endRoom,
+  listKnocks,
+  muteGuests,
+  muteParticipant,
+  removeParticipant,
+  setRoomLocked,
+  type JoinGrant,
+  type Knock,
+  type KnockList,
+} from '../api';
+import { describeConnectError, describeEnd } from '../connection';
 import {
   cameraOptions,
   deviceErrorMessage,
@@ -20,7 +33,7 @@ import {
   microphoneOptions,
   supportsAudioOutputSelection,
 } from '../devices';
-import { confirmDialog, h, setText } from '../dom';
+import { append, confirmDialog, h, setText } from '../dom';
 import { icon, type IconName } from '../icons';
 import { QUALITIES, cameraPublish, screenShareSettings } from '../quality';
 import { roomUrl } from '../rooms';
@@ -48,6 +61,10 @@ export interface CallInit {
 type ControlState = { icon: IconName; label: string; off?: boolean; active?: boolean; disabled?: boolean };
 
 const TOAST_MS = 5000;
+/** How long a toast with a button stays, so there is time to use it. */
+const ACTION_TOAST_MS = 12000;
+/** Data-message topic on which the server tells hosts who is asking to join. */
+const KNOCKS_TOPIC = 'plaincall.knocks';
 
 // The library logs routine progress to the console, which is noise for users.
 setLogLevel(LogLevel.error);
@@ -66,6 +83,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let frame = 0;
   let toastTimer: number | undefined;
   let wakeLock: WakeLockSentinel | undefined;
+  let knocks: Knock[] = [];
+  let knockVersion = -1;
 
   const room = new Room({
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
@@ -114,6 +133,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const people = new PeoplePanel(
     isMember,
     {
+      answer: (knock, admit) => void answer(knock, admit),
       remove: (participant) => void removeFromCall(participant),
       mute: (participant) => void muteInCall(participant),
       muteGuests: () => void muteEveryGuest(),
@@ -191,7 +211,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     const locked = isLocked();
     lockBadge.hidden = !locked;
     audioOnlyBadge.hidden = !audioOnly;
-    people.update(room, locked, memberBusy);
+    people.update(room, locked, memberBusy, knocks);
 
     const micOn = local.isMicrophoneEnabled;
     const cameraOn = local.isCameraEnabled;
@@ -211,8 +231,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     setControl(chatButton, { icon: 'message', label: 'Chat', active: chat.panel.open });
     if (unread > 0) chatButton.append(h('span', { class: 'count', 'aria-label': `${unread} unread` }, unread > 9 ? '9+' : String(unread)));
     setControl(peopleButton, { icon: 'users', label: 'People', active: people.panel.open });
-    const count = h('span', { class: 'count' }, String(room.remoteParticipants.size + 1));
-    peopleButton.append(count);
+    peopleButton.append(
+      knocks.length > 0
+        ? h('span', { class: 'count attention', 'aria-label': `${knocks.length} asking to join` }, String(knocks.length))
+        : h('span', { class: 'count' }, String(room.remoteParticipants.size + 1)),
+    );
     setControl(settingsButton, { icon: 'settings', label: 'Settings', active: settings.panel.open });
     setControl(leaveButton, { icon: 'phoneOff', label: 'Leave' });
   }
@@ -229,12 +252,29 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     render();
   }
 
-  function toast(text: string, kind: 'info' | 'error' = 'info'): void {
-    setText(toastEl, text);
+  function toast(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
+    toastEl.replaceChildren();
+    append(toastEl, [
+      h('span', null, text),
+      action
+        ? h(
+            'button',
+            {
+              class: 'btn compact primary',
+              type: 'button',
+              onclick: () => {
+                toastEl.hidden = true;
+                action.run();
+              },
+            },
+            action.label,
+          )
+        : null,
+    ]);
     toastEl.className = `toast ${kind}`;
     toastEl.hidden = false;
     window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => (toastEl.hidden = true), TOAST_MS);
+    toastTimer = window.setTimeout(() => (toastEl.hidden = true), action ? ACTION_TOAST_MS : TOAST_MS);
   }
 
   // ---- Everyone's actions -------------------------------------------------
@@ -392,6 +432,35 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   const toggleLock = (): Promise<void> => asMember(() => setRoomLocked(init.room, !isLocked(), init.key));
 
+  /** Takes a newer list of people asking to join, and points out newcomers. */
+  function showKnocks(list: KnockList): void {
+    if (list.version <= knockVersion) return;
+    knockVersion = list.version;
+    const known = new Set(knocks.map((k) => k.id));
+    const arrived = list.knocks.filter((k) => !known.has(k.id));
+    knocks = list.knocks;
+    const first = arrived[0];
+    if (first && !people.panel.open) {
+      const others = arrived.length - 1;
+      toast(others > 0 ? `${first.name} and ${others} more are asking to join.` : `${first.name} is asking to join.`, 'info', {
+        label: 'Review',
+        run: () => openPanel('people'),
+      });
+    }
+    schedule();
+  }
+
+  async function answer(knock: Knock, admit: boolean): Promise<void> {
+    // Take the request off the list now; the server's next list confirms it.
+    knocks = knocks.filter((k) => k.id !== knock.id);
+    schedule();
+    try {
+      await answerKnock(init.room, knock.id, admit, init.key);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'That did not work. Try again.', 'error');
+    }
+  }
+
   async function endForEveryone(): Promise<void> {
     const confirmed = await confirmDialog({
       title: 'End the call for everyone?',
@@ -438,6 +507,12 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       schedule();
     })
     .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      // Join requests come from the server itself, which no participant can pose as.
+      if (topic === KNOCKS_TOPIC && !participant && isMember) {
+        const list = parseKnocks(payload);
+        if (list) showKnocks(list);
+        return;
+      }
       // Only messages from a person in the room count. LiveKit sets who sent it.
       if (topic !== CHAT_TOPIC || !participant) return;
       const text = decodeChat(payload);
@@ -491,7 +566,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   try {
     await room.connect(grant.url, grant.token);
-  } catch {
+  } catch (error) {
     init.audio?.stop();
     init.video?.stop();
     if (leaving) {
@@ -501,12 +576,16 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     ended = true;
     stage.destroy();
     showMessage(root, {
-      title: 'Could not join the call',
-      message: 'The call server could not be reached.',
+      ...describeConnectError(error),
       action: { label: 'Try again', onClick: () => window.location.reload() },
       home: true,
     });
     return;
+  }
+  if (isMember) {
+    void listKnocks(init.room, init.key)
+      .then(showKnocks)
+      .catch(() => undefined);
   }
 
   // The lock is dropped whenever the page is hidden, so ask for it again.
@@ -572,18 +651,16 @@ function setControl(button: HTMLButtonElement, state: ControlState): void {
   button.setAttribute('aria-label', state.label);
 }
 
-function describeEnd(reason?: DisconnectReason): { title: string; message: string } {
-  switch (reason) {
-    case DisconnectReason.CLIENT_INITIATED:
-      return { title: 'You left the call', message: 'You can rejoin whenever you like.' };
-    case DisconnectReason.PARTICIPANT_REMOVED:
-      return { title: 'You were removed', message: 'A host removed you from the call.' };
-    case DisconnectReason.ROOM_DELETED:
-    case DisconnectReason.ROOM_CLOSED:
-      return { title: 'The call has ended', message: 'A host ended the call for everyone.' };
-    case DisconnectReason.SERVER_SHUTDOWN:
-      return { title: 'The call server restarted', message: 'Rejoin to carry on.' };
-    default:
-      return { title: 'Connection lost', message: 'You were disconnected from the call. Check your connection and rejoin.' };
+/** Reads the server's list of people asking to join. */
+function parseKnocks(payload: Uint8Array): KnockList | null {
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(payload)) as Partial<KnockList>;
+    if (typeof parsed.version !== 'number' || !Array.isArray(parsed.knocks)) return null;
+    const knocks = parsed.knocks.filter(
+      (k): k is Knock => typeof k === 'object' && k !== null && typeof k.id === 'string' && typeof k.name === 'string',
+    );
+    return { version: parsed.version, knocks };
+  } catch {
+    return null;
   }
 }

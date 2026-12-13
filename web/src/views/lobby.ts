@@ -14,8 +14,14 @@ import { QUALITIES, isQuality, type Quality } from '../quality';
 import { storage, type DeviceChoices } from '../storage';
 import type { CallInit } from './call';
 
-/** How often a waiting guest asks again whether a host has arrived. */
-const WAIT_POLL_MS = 4000;
+/**
+ * The server holds a waiting guest's request until something changes, so the
+ * lobby asks again at once. This is the least time between two requests, for
+ * when something in between ends them early.
+ */
+const MIN_ASK_MS = 1000;
+/** How long to wait before asking again after the server could not be reached. */
+const RETRY_MS = 3000;
 
 /**
  * Shows the screen where people pick a name and check their devices before
@@ -34,6 +40,7 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   let stopMeter: () => void = () => {};
   let attemptId = 0; // changes whenever a join attempt is started or cancelled
   let waitTimer: number | undefined;
+  let inFlight: AbortController | undefined;
 
   // ---- Elements -----------------------------------------------------------
 
@@ -296,12 +303,20 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     setText(joinButton, busy ? 'Joining…' : 'Join call');
   }
 
-  function showWaiting(): void {
+  type WaitKind = 'host' | 'knocking' | 'offline';
+  const WAIT_TEXT: Record<WaitKind, [string, string]> = {
+    host: ['Waiting for the host to arrive…', 'You will join automatically as soon as a host is in the call.'],
+    knocking: ['Asking to join…', 'This room is locked. You will join as soon as a host lets you in.'],
+    offline: ['Reconnecting to the server…', 'You keep your place. This page keeps trying.'],
+  };
+
+  function showWaiting(kind: WaitKind): void {
     joinButton.hidden = true;
     waiting.hidden = false;
+    const [title, detail] = WAIT_TEXT[kind];
     waiting.replaceChildren(
-      h('div', { class: 'waiting-text' }, icon('loader', 18), h('span', null, 'Waiting for the host to arrive…')),
-      h('p', { class: 'muted' }, 'You will join automatically as soon as a host is in the call.'),
+      h('div', { class: 'waiting-text' }, icon('loader', 18), h('span', null, title)),
+      h('p', { class: 'muted' }, detail),
       h('button', { class: 'btn wide', type: 'button', onclick: cancelWaiting }, 'Cancel'),
     );
   }
@@ -309,6 +324,8 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   function cancelWaiting(): void {
     attemptId++;
     window.clearTimeout(waitTimer);
+    inFlight?.abort();
+    inFlight = undefined;
     waiting.hidden = true;
     joinButton.hidden = false;
     setBusy(false);
@@ -319,15 +336,26 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     return isQuality(qualitySelect.value) ? qualitySelect.value : QUALITIES[0]!.id;
   }
 
-  async function attempt(id: number, name: string, key: string): Promise<void> {
+  async function attempt(id: number, name: string, key: string, pending?: string, wait = false): Promise<void> {
     let grant: JoinGrant;
+    const started = Date.now();
+    inFlight = new AbortController();
     try {
-      grant = await join(room, name, key || undefined, selectedQuality());
+      grant = await join({ room, name, key: key || undefined, quality: selectedQuality(), request: pending, wait, signal: inFlight.signal });
     } catch (error) {
       if (id !== attemptId) return;
-      if (error instanceof ApiError && error.code === 'waiting_for_host') {
-        showWaiting();
-        waitTimer = window.setTimeout(() => void attempt(id, name, key), WAIT_POLL_MS);
+      const askAgain = (kind: WaitKind, request: string | undefined, delay: number): void => {
+        showWaiting(kind);
+        waitTimer = window.setTimeout(() => void attempt(id, name, key, request, true), delay);
+      };
+      if (error instanceof ApiError && (error.code === 'waiting_for_host' || error.code === 'knocking')) {
+        const kind = error.code === 'knocking' ? 'knocking' : 'host';
+        askAgain(kind, error.request, wait ? Math.max(0, MIN_ASK_MS - (Date.now() - started)) : 0);
+        return;
+      }
+      // Once waiting, a lost connection to the server is something to ride out.
+      if (!waiting.hidden && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+        askAgain('offline', pending, RETRY_MS);
         return;
       }
       waiting.hidden = true;
@@ -344,6 +372,7 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
       return;
     }
     if (id !== attemptId) return;
+    inFlight = undefined;
 
     if (key) {
       storage.setKey(key);

@@ -816,6 +816,12 @@ video {
   text-align: center;
 }
 
+.count.attention {
+  background: var(--warn);
+  color: #1a1200;
+  font-weight: 600;
+}
+
 /* ---- Panels, banners, dialogs ------------------------------------------- */
 
 /* On wide screens a panel sits beside the stage, which shrinks to make room. */
@@ -864,6 +870,21 @@ video {
   align-items: center;
   gap: 10px;
   min-height: 44px;
+}
+
+.knock-section {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-title {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .person-name {
@@ -1015,6 +1036,9 @@ video {
 
 .toast {
   bottom: 96px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   background: #2a3140;
   color: var(--text);
 }

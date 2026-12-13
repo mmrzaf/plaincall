@@ -2,6 +2,7 @@ import { Participant, Room } from 'livekit-client';
 import { append, field, h } from '../dom';
 import { icon } from '../icons';
 import { MAX_CHAT_LENGTH, MAX_KEPT, type ChatMessage } from '../chat';
+import type { Knock } from '../api';
 import { displayName, initials } from './tiles';
 import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
 import { supportsAudioOutputSelection } from '../devices';
@@ -35,6 +36,7 @@ export class Panel {
 }
 
 export interface PeopleActions {
+  answer(knock: Knock, admit: boolean): void;
   remove(participant: Participant): void;
   mute(participant: Participant): void;
   muteGuests(): void;
@@ -46,6 +48,14 @@ export interface PeopleActions {
 export class PeoplePanel {
   readonly panel: Panel;
   private readonly list = h('ul', { class: 'people' });
+  private readonly knockList = h('ul', { class: 'people knocks', 'aria-label': 'Asking to join' });
+  private readonly knockSection = h(
+    'section',
+    { class: 'knock-section', hidden: true },
+    h('h3', { class: 'section-title' }, 'Asking to join'),
+    this.knockList,
+  );
+  private shownKnocks = '';
   private readonly muteAllButton = h('button', { class: 'btn wide', type: 'button' }, icon('micOff', 18), 'Mute all guests');
   private readonly lockButton = h('button', { class: 'btn wide', type: 'button' });
   private readonly endButton = h('button', { class: 'btn danger wide', type: 'button' }, 'End call for everyone');
@@ -56,7 +66,7 @@ export class PeoplePanel {
     onClose: () => void,
   ) {
     this.panel = new Panel('People', onClose);
-    this.panel.body.append(this.list);
+    this.panel.body.append(this.knockSection, this.list);
     if (isMember) {
       this.muteAllButton.addEventListener('click', () => actions.muteGuests());
       this.lockButton.addEventListener('click', () => actions.toggleLock());
@@ -67,14 +77,15 @@ export class PeoplePanel {
           { class: 'panel-actions' },
           this.muteAllButton,
           this.lockButton,
-          h('p', { class: 'muted small' }, 'A locked room lets no new guests in. Hosts can always join.'),
+          h('p', { class: 'muted small' }, 'In a locked room, new guests ask to join and a host lets them in. Hosts can always join.'),
           this.endButton,
         ),
       );
     }
   }
 
-  update(room: Room, locked: boolean, busy: boolean): void {
+  update(room: Room, locked: boolean, busy: boolean, knocks: Knock[]): void {
+    this.showKnocks(knocks);
     if (this.isMember) {
       this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
       this.muteAllButton.disabled = busy;
@@ -130,6 +141,34 @@ export class PeoplePanel {
             : null,
         );
       }),
+    );
+  }
+
+  /** Lists join requests, rebuilding only when the requests change so focus stays put. */
+  private showKnocks(knocks: Knock[]): void {
+    const key = knocks.map((k) => k.id).join(',');
+    if (key === this.shownKnocks) return;
+    this.shownKnocks = key;
+    this.knockSection.hidden = knocks.length === 0;
+    this.knockList.replaceChildren(
+      ...knocks.map((knock) =>
+        h(
+          'li',
+          { class: 'person' },
+          h('span', { class: 'avatar small', 'aria-hidden': 'true' }, initials(knock.name)),
+          h('span', { class: 'person-name' }, knock.name),
+          h(
+            'button',
+            { class: 'btn compact', type: 'button', 'aria-label': `Turn away ${knock.name}`, onclick: () => this.actions.answer(knock, false) },
+            'Deny',
+          ),
+          h(
+            'button',
+            { class: 'btn compact primary', type: 'button', 'aria-label': `Let ${knock.name} in`, onclick: () => this.actions.answer(knock, true) },
+            'Admit',
+          ),
+        ),
+      ),
     );
   }
 }
