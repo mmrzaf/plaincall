@@ -70,7 +70,17 @@ export interface CallInit {
   micOn: boolean;
 }
 
-type ControlState = { icon: IconName; label: string; off?: boolean; active?: boolean; disabled?: boolean };
+type ControlState = {
+  icon: IconName;
+  label: string;
+  off?: boolean;
+  active?: boolean;
+  disabled?: boolean;
+  /** For buttons that open a panel: whether it is open. */
+  expanded?: boolean;
+  /** A small count on the button, with what it means for screen readers. */
+  badge?: { text: string; label: string; attention?: boolean };
+};
 
 const TOAST_MS = 5000;
 /** How long a toast with a button stays, so there is time to use it. */
@@ -268,15 +278,25 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       active: sharing,
     });
     shareModeField.hidden = !sharing;
-    setControl(chatButton, { icon: 'message', label: 'Chat', active: chat.panel.open });
-    if (unread > 0) chatButton.append(h('span', { class: 'count', 'aria-label': `${unread} unread` }, unread > 9 ? '9+' : String(unread)));
-    setControl(peopleButton, { icon: 'users', label: 'People', active: people.panel.open });
-    peopleButton.append(
-      knocks.length > 0
-        ? h('span', { class: 'count attention', 'aria-label': `${knocks.length} asking to join` }, String(knocks.length))
-        : h('span', { class: 'count' }, String(room.remoteParticipants.size + 1)),
-    );
-    setControl(settingsButton, { icon: 'settings', label: 'Settings', active: settings.panel.open });
+    setControl(chatButton, {
+      icon: 'message',
+      label: 'Chat',
+      active: chat.panel.open,
+      expanded: chat.panel.open,
+      badge: unread > 0 ? { text: unread > 9 ? '9+' : String(unread), label: `${unread} unread` } : undefined,
+    });
+    const everyone = room.remoteParticipants.size + 1;
+    setControl(peopleButton, {
+      icon: 'users',
+      label: 'People',
+      active: people.panel.open,
+      expanded: people.panel.open,
+      badge:
+        knocks.length > 0
+          ? { text: String(knocks.length), label: `${knocks.length} asking to join`, attention: true }
+          : { text: String(everyone), label: `${everyone} in the call` },
+    });
+    setControl(settingsButton, { icon: 'settings', label: 'Settings', active: settings.panel.open, expanded: settings.panel.open });
     setControl(leaveButton, { icon: 'phoneOff', label: 'Leave' });
   }
 
@@ -821,12 +841,26 @@ function control(kind: 'default' | 'leave' = 'default'): HTMLButtonElement {
   return h('button', { class: `control ${kind === 'leave' ? 'leave' : ''}`.trim(), type: 'button' });
 }
 
+const shownControls = new WeakMap<HTMLButtonElement, string>();
+
+/** Shows a control's state, touching the button only when the state changed. */
 function setControl(button: HTMLButtonElement, state: ControlState): void {
-  button.replaceChildren(icon(state.icon, 22), h('span', { class: 'control-label' }, state.label));
+  const key = JSON.stringify(state);
+  if (shownControls.get(button) === key) return;
+  shownControls.set(button, key);
+  const { badge } = state;
+  button.replaceChildren();
+  append(button, [
+    icon(state.icon, 22),
+    h('span', { class: 'control-label' }, state.label),
+    badge ? h('span', { class: badge.attention ? 'count attention' : 'count', 'aria-hidden': 'true' }, badge.text) : null,
+  ]);
   button.classList.toggle('off', state.off === true);
   button.classList.toggle('active', state.active === true);
   button.disabled = state.disabled === true;
-  button.setAttribute('aria-label', state.label);
+  button.setAttribute('aria-label', badge ? `${state.label}, ${badge.label}` : state.label);
+  if (state.expanded === undefined) button.removeAttribute('aria-expanded');
+  else button.setAttribute('aria-expanded', String(state.expanded));
 }
 
 /** Reads the server's list of people asking to join. */

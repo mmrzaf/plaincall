@@ -57,6 +57,7 @@ export class PeoplePanel {
     this.knockList,
   );
   private shownKnocks = '';
+  private readonly rows = new Map<string, PersonRow>();
   private readonly muteAllButton = h('button', { class: 'btn wide', type: 'button' }, icon('micOff', 18), 'Mute all guests');
   private readonly lockButton = h('button', { class: 'btn wide', type: 'button' });
   private readonly endButton = h('button', { class: 'btn danger wide', type: 'button' }, 'End call for everyone');
@@ -95,54 +96,27 @@ export class PeoplePanel {
     }
     if (!this.panel.open) return;
 
+    // Rows live as long as the person is in the call and change in place, so
+    // keyboard focus on a row's buttons survives every update.
     const participants = [room.localParticipant, ...room.remoteParticipants.values()];
-    this.list.replaceChildren(
-      ...participants.map((participant) => {
-        const local = participant === room.localParticipant;
-        const name = displayName(participant);
-        const host = participant.attributes['role'] === 'member';
-        return h(
-          'li',
-          { class: 'person' },
-          h('span', { class: 'avatar small', 'aria-hidden': 'true' }, initials(name)),
-          h(
-            'span',
-            { class: 'person-name' },
-            local ? `${name} (you)` : name,
-            host ? h('span', { class: 'chip' }, 'Host') : null,
-          ),
-          participant.isMicrophoneEnabled ? null : h('span', { class: 'muted-mic', title: 'Muted' }, icon('micOff', 16)),
-          this.isMember && !local && participant.isMicrophoneEnabled
-            ? h(
-                'button',
-                {
-                  class: 'icon-btn',
-                  type: 'button',
-                  'aria-label': `Mute ${name}`,
-                  title: 'Mute microphone',
-                  disabled: busy,
-                  onclick: () => this.actions.mute(participant),
-                },
-                icon('micOff', 18),
-              )
-            : null,
-          this.isMember && !local
-            ? h(
-                'button',
-                {
-                  class: 'icon-btn danger',
-                  type: 'button',
-                  'aria-label': `Remove ${name}`,
-                  title: 'Remove from call',
-                  disabled: busy,
-                  onclick: () => this.actions.remove(participant),
-                },
-                icon('userX', 18),
-              )
-            : null,
-        );
-      }),
-    );
+    const present = new Set(participants.map((p) => p.identity));
+    for (const [identity, row] of this.rows) {
+      if (!present.has(identity)) {
+        row.el.remove();
+        this.rows.delete(identity);
+      }
+    }
+    participants.forEach((participant, index) => {
+      let row = this.rows.get(participant.identity);
+      if (!row) {
+        row = new PersonRow(participant, participant === room.localParticipant, this.isMember, this.actions);
+        this.rows.set(participant.identity, row);
+      }
+      row.update(participant, busy);
+      // Move a row only when it is out of place: moving the focused row would blur it.
+      const at = this.list.children[index];
+      if (at !== row.el) this.list.insertBefore(row.el, at ?? null);
+    });
   }
 
   /** Lists join requests, rebuilding only when the requests change so focus stays put. */
@@ -171,6 +145,61 @@ export class PeoplePanel {
         ),
       ),
     );
+  }
+}
+
+/** One person in the People list, updated in place. */
+class PersonRow {
+  readonly el: HTMLElement;
+  private readonly avatar = h('span', { class: 'avatar small', 'aria-hidden': 'true' });
+  private readonly name = h('span', { class: 'person-label' });
+  private readonly host = h('span', { class: 'chip', hidden: true }, 'Host');
+  private readonly mutedMark = h('span', { class: 'muted-mic', title: 'Muted', hidden: true }, icon('micOff', 16));
+  private readonly muteButton: HTMLButtonElement | null;
+  private readonly removeButton: HTMLButtonElement | null;
+
+  constructor(
+    participant: Participant,
+    private readonly local: boolean,
+    moderate: boolean,
+    actions: PeopleActions,
+  ) {
+    const canModerate = moderate && !local;
+    this.muteButton = canModerate
+      ? h('button', { class: 'icon-btn', type: 'button', title: 'Mute microphone', onclick: () => actions.mute(participant) }, icon('micOff', 18))
+      : null;
+    this.removeButton = canModerate
+      ? h('button', { class: 'icon-btn danger', type: 'button', title: 'Remove from call', onclick: () => actions.remove(participant) }, icon('userX', 18))
+      : null;
+    this.el = h(
+      'li',
+      { class: 'person' },
+      this.avatar,
+      h('span', { class: 'person-name' }, this.name, this.host),
+      this.mutedMark,
+      this.muteButton,
+      this.removeButton,
+    );
+  }
+
+  update(participant: Participant, busy: boolean): void {
+    const name = displayName(participant);
+    setText(this.avatar, initials(name));
+    setText(this.name, this.local ? `${name} (you)` : name);
+    this.host.hidden = participant.attributes['role'] !== 'member';
+    const micOn = participant.isMicrophoneEnabled;
+    this.mutedMark.hidden = micOn;
+    if (this.muteButton) {
+      // Muting hides the button; keep focus in the row instead of losing it.
+      if (!micOn && document.activeElement === this.muteButton) this.removeButton?.focus();
+      this.muteButton.hidden = !micOn;
+      this.muteButton.disabled = busy;
+      this.muteButton.setAttribute('aria-label', `Mute ${name}`);
+    }
+    if (this.removeButton) {
+      this.removeButton.disabled = busy;
+      this.removeButton.setAttribute('aria-label', `Remove ${name}`);
+    }
   }
 }
 

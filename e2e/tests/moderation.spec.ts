@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { joinCall, needKey, newUser, openPeople, randomRoom, tile, tiles } from './helpers';
+import { joinCall, needKey, newUser, noMedia, openPeople, randomRoom, tile, tiles } from './helpers';
 
 const micOnly = { micOn: true, cameraOn: false, mirror: true };
 
@@ -45,4 +45,32 @@ test('a host can mute one person or every guest', async ({ browser }) => {
   await expect(tiles(host.page)).toHaveCount(3);
 
   for (const u of [host, gus, olu]) await u.context.close();
+});
+
+test('keyboard focus in the People panel survives other people coming, going and muting', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: noMedia });
+  const guest = await newUser(browser, { preferences: { ...noMedia, micOn: true } });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await openPeople(host.page);
+
+  const remove = host.page.getByRole('button', { name: 'Remove Gus' });
+  await remove.focus();
+  await guest.page.getByRole('button', { name: 'Mute' }).click();
+  await expect(host.page.locator('aside[aria-label="People"] .muted-mic:visible')).toHaveCount(2); // the host's and Gus's
+  const late = await newUser(browser, { preferences: noMedia });
+  await joinCall(late.page, room, 'Lea', { count: 3 });
+  await expect(host.page.getByRole('button', { name: 'Remove Lea' })).toBeVisible();
+  await late.page.getByRole('button', { name: 'Leave' }).click();
+  await expect(host.page.getByRole('button', { name: 'Remove Lea' })).toHaveCount(0);
+  await late.context.close();
+  await expect(remove).toBeFocused();
+
+  // The toolbar says which panel is open.
+  await expect(host.page.getByRole('button', { name: /^People/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(host.page.getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-expanded', 'false');
+
+  await host.context.close();
+  await guest.context.close();
 });
