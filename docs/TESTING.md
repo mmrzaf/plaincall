@@ -10,7 +10,7 @@
 
 `LIVEKIT_TEST_KEY` and `LIVEKIT_TEST_SECRET` default to LiveKit's `--dev` credentials. CI runs all of this on every push to `develop` and `main`, and again on a release tag before anything is published.
 
-The browser tests cover joining, waiting and admission, moderation (removing, muting, locking, a full room), screen sharing, the three room presets (they read the real encoder settings from the browser), chat, pinning, audio-only mode, reconnecting, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
+The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, raised hands, keyboard shortcuts and hold-to-talk, keyboard focus in the People panel, join and leave announcements, the empty room and the draggable self-view, recent rooms, the speaker test, connection details, reconnecting after a short drop and rejoining after a long one, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
 
 ## Manual checks before a release
 
@@ -34,22 +34,25 @@ Try these on the deployed site. The first two sections are the ones automation c
 - Start a screen share while people join. Cameras move to the side rail, or to a strip below the share on a phone.
 - Two people sharing at once: both shares stay reachable.
 - Your own camera is mirrored only if "Mirror my camera" is on, and other people never see it mirrored.
+- Alone, the stage offers the room link. With one other person, your own tile sits in a corner and drags to any other corner, with a mouse and by touch.
 
-**Room presets**
-- Start a Presentation room, share slides and read them from another device on a normal connection. Text is sharp.
-- Start a Meeting room and share a video. Motion is smooth.
-- Start a Low bandwidth room on a weak connection. Video is small but steady.
+**Video quality**
+- Share slides as *Text and slides* and read them from another device on a normal connection. Text is sharp.
+- Switch the running share to *Video and motion* and play a video. Motion turns smooth without the share restarting.
+- Turn on *Smaller video* on a weak connection. Cameras are small but steady, and a shared screen stays readable.
 - In `chrome://webrtc-internals` on a viewer, the shared screen's incoming stream shows the size and frame rate you expect.
 
 **Screen share audio**
-- Share a browser tab with "share tab audio" on. The other person hears it.
+- Share a browser tab with "share tab audio" on and play music. The other person hears it in stereo, without the pumping of voice processing.
 - Stopping from the browser's own "Stop sharing" bar clears the share for everyone.
 
 **Reliability**
 - Run a one-hour audio call.
 - Run an eight-person call and watch the server's CPU and outbound bandwidth.
 - Switch a phone from Wi-Fi to mobile data during a call. It reconnects.
-- Block `7882/udp` on the client's network. The call continues over `7881/tcp`.
+- Block `7882/udp` on the client's network. The call continues over `7881/tcp`, and Settings shows the route as `Direct, TCP`.
+- Unplug the microphone or headset in use. The call carries on with another device and says which.
+- Turn the network off for two minutes, then on. The call comes back as the same person without the lobby.
 
 **TURN** (only if the `turn` section of `livekit.yaml` is enabled)
 - From a network that blocks UDP, join a call with a second person. Video and audio flow.
@@ -58,7 +61,7 @@ Try these on the deployed site. The first two sections are the ones automation c
 **Deployment**
 - `curl -I https://<rtc domain>` answers from LiveKit, not a CDN.
 - `7881/tcp` and `7882/udp` are reachable from outside.
-- `docker compose ps` shows PlainCall healthy.
+- `docker compose ps` shows PlainCall healthy, and `curl https://<domain>/readyz` answers `ok`.
 
 ## Release gate
 

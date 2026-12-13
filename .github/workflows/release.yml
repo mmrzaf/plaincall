@@ -105,6 +105,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # The newest 1.27 patch: they carry the standard library's security fixes.
+          check-latest: true
           cache: true
 
       - uses: actions/download-artifact@v8

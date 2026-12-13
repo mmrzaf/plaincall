@@ -23,9 +23,9 @@ test('a waiting guest is admitted when the host arrives @firefox', async ({ brow
   await guest.page.getByRole('button', { name: 'Join call' }).click();
   await expect(guest.page.getByText('Waiting for the host to arrive')).toBeVisible();
 
-  await joinCall(host.page, room, 'Hal', { key });
-  await expect(tiles(guest.page)).toHaveCount(2, { timeout: 15_000 });
-  await expect(tiles(host.page)).toHaveCount(2);
+  // The waiting guest is let in the moment the host arrives.
+  await joinCall(host.page, room, 'Hal', { key, count: 2 });
+  await expect(tiles(guest.page)).toHaveCount(2, { timeout: 5_000 });
 
   // media flows and the Host badge marks only the host.
   await expectVideo(guest.page, remoteVideo('Hal'));
@@ -86,7 +86,7 @@ test('host controls, lock, and removal @firefox', async ({ browser }) => {
   await expect(host.page.getByRole('button', { name: /^Remove / })).toHaveCount(2);
   await expect(host.page.getByRole('button', { name: 'Lock room' })).toBeVisible();
 
-  // locking shows a chip to everyone and refuses new guests until unlocked.
+  // locking shows a chip to everyone; a new guest asks to join and a host lets them in.
   await host.page.getByRole('button', { name: 'Lock room' }).click();
   for (const p of [host.page, guest.page, other.page]) {
     await expect(p.locator('.chip.warn', { hasText: 'Locked' })).toBeVisible();
@@ -94,12 +94,13 @@ test('host controls, lock, and removal @firefox', async ({ browser }) => {
   const late = await newUser(browser);
   await openLobby(late.page, room, 'Late');
   await late.page.getByRole('button', { name: 'Join call' }).click();
-  await expect(late.page.getByRole('status').first()).toContainText('locked');
+  await expect(late.page.getByText('Asking to join')).toBeVisible();
+  await expect(guest.page.getByRole('button', { name: 'Let Late in' })).toHaveCount(0);
+  await host.page.getByRole('button', { name: 'Let Late in' }).click();
+  await expect(tiles(late.page)).toHaveCount(4);
   await host.page.getByRole('button', { name: 'Unlock room' }).click();
   await expect(host.page.locator('.chip.warn', { hasText: 'Locked' })).toBeHidden();
   await expect(guest.page.locator('.chip.warn', { hasText: 'Locked' })).toBeHidden();
-  await late.page.getByRole('button', { name: 'Join call' }).click();
-  await expect(tiles(late.page)).toHaveCount(4);
 
   // removing a guest disconnects them and updates everyone else's tiles.
   await host.page.getByRole('button', { name: 'Remove Gus' }).click();

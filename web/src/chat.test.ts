@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT_LENGTH, MAX_KEPT, SendLimiter, cleanChatText, decodeChat, encodeChat, keep, type ChatMessage } from './chat';
+import { MAX_CHAT_LENGTH, SendLimiter, cleanChatText, decodeChat, encodeChat } from './chat';
 
 describe('chat text', () => {
   it('trims and tidies what people type', () => {
@@ -45,17 +45,5 @@ describe('send limit', () => {
     expect(limiter.allow()).toBe(false);
     now = 1000;
     expect(limiter.allow()).toBe(true);
-  });
-});
-
-describe('kept messages', () => {
-  const message = (id: number): ChatMessage => ({ id, from: 'p_1', name: 'Ada', text: String(id), at: new Date(0), mine: false });
-
-  it('drops the oldest beyond the limit', () => {
-    let kept: ChatMessage[] = [];
-    for (let i = 0; i < MAX_KEPT + 5; i++) kept = keep(kept, message(i));
-    expect(kept).toHaveLength(MAX_KEPT);
-    expect(kept[0]?.id).toBe(5);
-    expect(kept.at(-1)?.id).toBe(MAX_KEPT + 4);
   });
 });

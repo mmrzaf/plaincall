@@ -31,6 +31,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		// Keep other sites' windows and pages from reaching into this one.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()")
 		next.ServeHTTP(w, r)
 	})
@@ -53,7 +56,8 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
-		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/assets/") {
+		s.observeRequest(r, recorder.status, time.Since(started))
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/assets/") {
 			return
 		}
 		s.log.Info("request",

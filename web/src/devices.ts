@@ -6,7 +6,7 @@ import {
   createLocalVideoTrack,
   supportsAudioOutputSelection,
 } from 'livekit-client';
-import { DEFAULT_QUALITY, cameraCapture, type Quality } from './quality';
+import { CAMERA_CAPTURE } from './media';
 import type { DeviceKind } from './storage';
 
 export { supportsAudioOutputSelection };
@@ -27,15 +27,17 @@ export function microphoneOptions(deviceId?: string) {
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
+    // Where the browser offers it, a voice model that removes more than noise.
+    voiceIsolation: true,
     channelCount: 1,
   };
 }
 
 /** Camera capture settings shared by the preview and the call. */
-export function cameraOptions(deviceId?: string, quality: Quality = DEFAULT_QUALITY) {
+export function cameraOptions(deviceId?: string) {
   return {
     deviceId: deviceId ? { ideal: deviceId } : undefined,
-    ...cameraCapture(quality),
+    ...CAMERA_CAPTURE,
   };
 }
 

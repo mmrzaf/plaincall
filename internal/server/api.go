@@ -16,23 +16,31 @@ const maxBodyBytes = 4 << 10
 type apiError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Request names a pending request to join, for the "knocking" code.
+	Request string `json:"request,omitempty"`
 }
 
 type joinRequest struct {
 	Room string `json:"room"`
 	Name string `json:"name"`
 	Key  string `json:"key"`
-	// Quality is the preset for a room the member starts. It is ignored when the
-	// room already exists.
-	Quality string `json:"quality"`
+	// Request continues a pending request to join a locked room.
+	Request string `json:"request"`
+	// Wait lets a guest's request wait for a host to arrive or answer. The
+	// first request answers at once, so the browser can say what is going on.
+	Wait bool `json:"wait"`
+	// Rejoin is the proof from an earlier join to this room, presented after
+	// the connection broke, to come back as the same participant.
+	Rejoin string `json:"rejoin"`
 }
 
 type joinResponse struct {
 	URL   string   `json:"url"`
 	Token string   `json:"token"`
 	Role  rtc.Role `json:"role"`
-	// Quality is the room's preset, which the browser applies to its video.
-	Quality rtc.Quality `json:"quality"`
+	// Rejoin lets this browser come back as the same participant if its
+	// connection breaks.
+	Rejoin string `json:"rejoin"`
 }
 
 type kickRequest struct {
@@ -53,6 +61,10 @@ type lockRequest struct {
 	Locked bool `json:"locked"`
 }
 
+type answerRequest struct {
+	Admit bool `json:"admit"`
+}
+
 // limited applies the per-address request limit to an API handler.
 func (s *Server) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -62,77 +74,6 @@ func (s *Server) limited(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-
-// join issues a LiveKit token. Members present a key. Guests are admitted only
-// while a member is in the room and the room is not locked.
-func (s *Server) join(w http.ResponseWriter, r *http.Request) {
-	var req joinRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	room, ok := normalizeRoom(req.Room)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_room", "Room names use 3 to 48 letters, digits and hyphens.")
-		return
-	}
-	name, ok := cleanName(req.Name)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_name", "Enter a name of up to 40 characters.")
-		return
-	}
-
-	quality, ok := rtc.ParseQuality(req.Quality)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_quality", "Choose presentation, meeting or low.")
-		return
-	}
-
-	role := rtc.RoleGuest
-	var state rtc.Room
-	if req.Key != "" {
-		label, ok := s.authenticate(w, r, req.Key)
-		if !ok {
-			return
-		}
-		role = rtc.RoleMember
-		s.log.Info("member joining", "room", room, "key", label)
-		var err error
-		if state, err = s.lk.OpenRoom(r.Context(), room, quality, s.cfg.MaxParticipants); err != nil {
-			s.livekitFailed(w, "open room", err)
-			return
-		}
-	} else {
-		presence, err := s.lk.Presence(r.Context(), room)
-		if err != nil {
-			s.livekitFailed(w, "check room", err)
-			return
-		}
-		if presence.Locked {
-			writeError(w, http.StatusForbidden, "room_locked", "This room is locked. Ask a host to unlock it.")
-			return
-		}
-		if !presence.MemberPresent {
-			writeError(w, http.StatusConflict, "waiting_for_host", "The host has not arrived yet.")
-			return
-		}
-		state = presence.Room
-	}
-	if state.Participants >= s.cfg.MaxParticipants {
-		writeError(w, http.StatusConflict, "room_full", "This room is full.")
-		return
-	}
-	if state.Quality != "" {
-		quality = state.Quality
-	}
-
-	token, err := s.lk.JoinToken(room, name, role)
-	if err != nil {
-		s.log.Error("issue join token", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "Could not join the room.")
-		return
-	}
-	writeJSON(w, http.StatusOK, joinResponse{URL: s.cfg.LiveKitURL, Token: token, Role: role, Quality: quality})
 }
 
 func (s *Server) kick(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +89,9 @@ func (s *Server) kick(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_identity", "Choose a participant to remove.")
 		return
 	}
+	// Refuse the identity before disconnecting it, so the token it holds
+	// cannot bring it straight back.
+	s.hub.Remove(room, req.Identity)
 	if err := s.lk.Remove(r.Context(), room, req.Identity); err != nil {
 		s.livekitFailed(w, "remove participant", err)
 		return
@@ -193,6 +137,7 @@ func (s *Server) end(w http.ResponseWriter, r *http.Request) {
 		s.livekitFailed(w, "end room", err)
 		return
 	}
+	s.hub.Forget(room)
 	s.log.Info("room ended", "room", room, "key", label)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -206,11 +151,52 @@ func (s *Server) lock(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	people, err := s.lk.People(r.Context(), room)
+	if err != nil {
+		s.livekitFailed(w, "list participants", err)
+		return
+	}
+	// The hub applies the new rule before LiveKit stores it, so nobody slips
+	// in between. Locking admits exactly the people inside now.
+	s.hub.SetLocked(room, req.Locked, rtc.Identities(people))
 	if err := s.lk.SetLocked(r.Context(), room, req.Locked); err != nil {
+		s.hub.Invalidate(room)
 		s.livekitFailed(w, "set room lock", err)
 		return
 	}
+	if !req.Locked {
+		s.hub.AdmitAll(room)
+		s.announceKnocks(room)
+	}
 	s.log.Info("room lock changed", "room", room, "locked", req.Locked, "key", label)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// knocks lists who is asking to join a locked room.
+func (s *Server) knocks(w http.ResponseWriter, r *http.Request) {
+	room, _, ok := s.memberRequest(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.hub.Pending(room))
+}
+
+// answer lets someone asking to join in, or turns them away.
+func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
+	room, label, ok := s.memberRequest(w, r)
+	if !ok {
+		return
+	}
+	var req answerRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !s.hub.Decide(room, r.PathValue("id"), req.Admit) {
+		writeError(w, http.StatusNotFound, "not_found", "That person is no longer asking to join.")
+		return
+	}
+	s.announceKnocks(room)
+	s.log.Info("join request answered", "room", room, "admitted", req.Admit, "key", label)
 	w.WriteHeader(http.StatusNoContent)
 }
 

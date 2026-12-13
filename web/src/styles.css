@@ -1,17 +1,26 @@
 :root {
   color-scheme: dark;
-  --bg: #0f1115;
-  --panel: #171a21;
-  --panel-2: #202530;
-  --border: #2c3340;
-  --text: #eceff4;
-  --muted: #98a2b3;
-  --accent: #3b7bff;
-  --accent-soft: rgba(59, 123, 255, 0.22);
-  --danger: #e5484d;
+  /* Warm neutrals: easier on the eyes in a long call than blue-grey. */
+  --bg: #131210;
+  --panel: #1c1a17;
+  --panel-2: #262420;
+  --panel-3: #2f2c27;
+  --border: #36332d;
+  --text: #f3f0ea;
+  --muted: #a9a297;
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+  /* The accent lightened to read as text on panels (internal/config/brand.go). */
+  --accent-text: #4a7eee;
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* Red fills carry white text at 4.5:1; red text uses the lighter shade. */
+  --danger: #d1373c;
+  --danger-hover: #b92f33;
+  --danger-text: #f2777b;
   --success: #30a46c;
   --warn: #f5a524;
-  --radius: 12px;
+  --radius: 14px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --gap: 10px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif;
   font-size: 16px;
@@ -26,6 +35,16 @@
 
 [hidden] {
   display: none !important;
+}
+
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 html,
@@ -108,8 +127,8 @@ video {
 }
 
 .btn:hover:not(:disabled) {
-  border-color: #3b4456;
-  background: #283040;
+  border-color: #4a463e;
+  background: var(--panel-3);
 }
 
 .btn:disabled {
@@ -120,11 +139,11 @@ video {
 .btn.primary {
   border-color: transparent;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #5a91ff;
+  background: color-mix(in srgb, var(--accent) 86%, white);
 }
 
 .btn.danger {
@@ -134,7 +153,7 @@ video {
 }
 
 .btn.danger:hover:not(:disabled) {
-  background: #f0666a;
+  background: var(--danger-hover);
 }
 
 .btn.wide {
@@ -150,7 +169,7 @@ video {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
@@ -175,7 +194,7 @@ video {
 }
 
 .icon-btn.danger:hover:not(:disabled) {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .icon-btn:disabled {
@@ -191,7 +210,7 @@ video {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(20, 22, 28, 0.78);
+  background: rgba(19, 18, 16, 0.78);
   color: #fff;
   cursor: pointer;
 }
@@ -208,6 +227,12 @@ video {
   background: var(--bg);
   color: var(--text);
   font: inherit;
+}
+
+.input.compact {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 0.85rem;
 }
 
 .input:focus-visible {
@@ -314,7 +339,31 @@ video {
   height: 52px;
   border-radius: 14px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
+}
+
+/* An installation's own logo shows as it is, without the accent tile. */
+.logo.custom {
+  width: auto;
+  height: auto;
+  background: none;
+}
+
+.logo.custom img {
+  display: block;
+  max-width: 200px;
+  max-height: 64px;
+}
+
+.brand-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 0.9rem;
+  text-align: left;
 }
 
 .landing-form {
@@ -377,9 +426,29 @@ video {
   padding: 8px 16px;
 }
 
+.share-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-mode[hidden] {
+  display: none;
+}
+
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-weight: 700;
   text-decoration: none;
+}
+
+.brand img {
+  display: block;
+  width: auto;
+  max-width: 160px;
+  height: 24px;
 }
 
 /* ---- Lobby -------------------------------------------------------------- */
@@ -487,7 +556,7 @@ video {
 
 .room-name {
   overflow-wrap: anywhere;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .key-details summary {
@@ -563,6 +632,7 @@ video {
 }
 
 .stage {
+  position: relative;
   display: flex;
   flex: 1;
   gap: var(--gap);
@@ -619,6 +689,85 @@ video {
   box-shadow: 0 0 0 3px var(--success);
 }
 
+/* Alone or one to one: your own tile is small, in a corner, and can be dragged to another. */
+.participant-tile.self-view {
+  position: absolute;
+  z-index: 2;
+  width: clamp(140px, 22%, 280px);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  touch-action: none;
+  transition: top 180ms ease, right 180ms ease, bottom 180ms ease, left 180ms ease;
+}
+
+.participant-tile.self-view.dragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+.self-view[data-corner^='top'] {
+  top: 12px;
+}
+
+.self-view[data-corner^='bottom'] {
+  bottom: 12px;
+}
+
+.self-view[data-corner$='left'] {
+  left: 12px;
+}
+
+.self-view[data-corner$='right'] {
+  right: 12px;
+}
+
+@media (orientation: portrait) {
+  .participant-tile.self-view {
+    width: clamp(96px, 30%, 180px);
+    aspect-ratio: 3 / 4;
+  }
+}
+
+/* Alone in the call: the stage says so and offers the link. */
+.waiting-others {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.waiting-others h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.waiting-others .room-link {
+  max-width: min(90vw, 480px);
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+}
+
+.stage.alone .grid {
+  flex: 0 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .participant-tile.self-view {
+    transition: none;
+  }
+}
+
 .screen-tile {
   min-width: 0;
   min-height: 0;
@@ -632,15 +781,18 @@ video {
   place-items: center;
 }
 
+/* Hidden by opacity, not display: LiveKit pauses video it sees as zero-sized. */
 .tile-media video {
-  display: none;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
 }
 
 .tile-media.has-video video {
-  display: block;
+  opacity: 1;
 }
 
 .tile-media.has-video .avatar {
@@ -714,6 +866,11 @@ video {
   color: var(--warn);
 }
 
+.badge.hand {
+  background: var(--warn);
+  color: #000;
+}
+
 /* While something is shared, people move to a rail beside (or below) it. */
 .stage.sharing .grid {
   flex: 0 0 236px;
@@ -750,13 +907,19 @@ video {
   }
 }
 
+/* The controls float as one pill under the stage. */
 .controls {
   display: flex;
+  align-self: center;
   justify-content: center;
-  gap: 8px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  margin: 0 8px calc(10px + env(safe-area-inset-bottom));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
   background: var(--panel);
+  box-shadow: var(--shadow);
 }
 
 .control {
@@ -777,7 +940,7 @@ video {
 }
 
 .control:hover:not(:disabled) {
-  background: var(--panel-2);
+  background: var(--panel-3);
 }
 
 .control:disabled {
@@ -786,7 +949,7 @@ video {
 }
 
 .control.off .icon {
-  color: #ff7b80;
+  color: var(--danger-text);
 }
 
 .control.active {
@@ -794,12 +957,13 @@ video {
 }
 
 .control.leave {
+  margin-left: 6px;
   background: var(--danger);
   color: #fff;
 }
 
 .control.leave:hover {
-  background: #f0666a;
+  background: var(--danger-hover);
 }
 
 .count {
@@ -810,10 +974,16 @@ video {
   padding: 0 5px;
   border-radius: 9px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
   font-size: 0.7rem;
   line-height: 18px;
   text-align: center;
+}
+
+.count.attention {
+  background: var(--warn);
+  color: #1a1200;
+  font-weight: 600;
 }
 
 /* ---- Panels, banners, dialogs ------------------------------------------- */
@@ -866,6 +1036,21 @@ video {
   min-height: 44px;
 }
 
+.knock-section {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-title {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .person-name {
   display: flex;
   flex: 1;
@@ -892,15 +1077,34 @@ video {
   opacity: 0;
 }
 
+.tile-move {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+}
+
 .participant-tile:hover .tile-pin,
 .screen-tile:hover .tile-pin,
 .tile-pin:focus-visible,
-.participant-tile.pinned .tile-pin {
+.participant-tile.pinned .tile-pin,
+.participant-tile:hover .tile-move,
+.tile-move:focus-visible {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .tile-pin {
+  .tile-pin,
+  .tile-move {
     opacity: 0.7;
   }
 }
@@ -950,7 +1154,7 @@ video {
 }
 
 .chat-message.mine .chat-name {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .chat-text {
@@ -977,6 +1181,12 @@ video {
 .muted-mic {
   display: grid;
   color: var(--muted);
+}
+
+.hand-mark,
+.lower-hand {
+  display: grid;
+  color: var(--warn);
 }
 
 .banner,
@@ -1008,14 +1218,17 @@ video {
 .banner.action {
   top: 100px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
   font: inherit;
   cursor: pointer;
 }
 
 .toast {
   bottom: 96px;
-  background: #2a3140;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel-3);
   color: var(--text);
 }
 
@@ -1077,17 +1290,34 @@ video {
 }
 
 @media (max-width: 640px) {
-  .control {
-    min-width: 52px;
-    padding: 8px;
-  }
-
-  .control-label {
-    display: none;
-  }
-
+  /* Every control stays one tap away: icons only, sharing the width. */
   .controls {
-    gap: 4px;
+    align-self: stretch;
+    gap: 2px;
+    padding: 4px;
+  }
+
+  .control {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    max-width: 64px;
+    min-height: 48px;
+    padding: 8px 2px;
+  }
+
+  .control.leave {
+    margin-left: 2px;
+  }
+
+  /* Hidden from sight but still the button's name. */
+  .control-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .count {
@@ -1105,3 +1335,124 @@ video {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- Keyboard shortcuts --------------------------------------------------- */
+
+.shortcuts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 0 0 16px;
+}
+
+.shortcuts dd {
+  margin: 0;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+/* A control with a small button beside it, such as the speaker and its test. */
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Recent rooms on the start page ---------------------------------------- */
+
+.recent {
+  justify-self: stretch;
+  width: 100%;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+
+.recent h2 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recent-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.recent-list a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-list a:hover,
+.recent-list a:focus-visible {
+  background: var(--panel-2);
+}
+
+/* ---- Connection details in Settings ---------------------------------------- */
+
+.stats-section {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.stats-section h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.stats dt {
+  color: var(--muted);
+}
+
+.stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+

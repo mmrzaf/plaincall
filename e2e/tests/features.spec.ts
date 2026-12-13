@@ -57,32 +57,6 @@ test('ending the call disconnects everyone and guests wait again', async ({ brow
   for (const u of [host, guest, late]) await u.context.close();
 });
 
-test('audio only stops video both ways and keeps audio', async ({ browser }) => {
-  const key = needKey();
-  const room = randomRoom();
-  const host = await newUser(browser);
-  const guest = await newUser(browser);
-  await joinCall(host.page, room, 'Hal', { key });
-  await joinCall(guest.page, room, 'Gus', { count: 2 });
-  await expectVideo(guest.page, remoteVideo('Hal'));
-  await expect.poll(() => guest.page.locator('audio').count()).toBeGreaterThan(0);
-
-  await openSettings(guest.page);
-  await guest.page.getByLabel('Audio only').check();
-  await expect(tile(host.page, 'Gus').locator('.has-video')).toHaveCount(0);
-  await expect(tile(guest.page, 'Hal').locator('.has-video')).toHaveCount(0);
-  await expect(guest.page.getByRole('button', { name: 'Start video' })).toBeDisabled();
-  await expect(guest.page.locator('.chip', { hasText: 'Audio only' })).toBeVisible();
-  expect(await guest.page.locator('audio').count()).toBeGreaterThan(0);
-
-  await guest.page.getByLabel('Audio only').uncheck();
-  await expectVideo(guest.page, remoteVideo('Hal'));
-  await expect(guest.page.getByRole('button', { name: 'Start video' })).toBeEnabled();
-
-  await guest.context.close();
-  await host.context.close();
-});
-
 test('host key handling', async ({ browser }) => {
   const key = needKey();
   const room = randomRoom();
@@ -145,6 +119,34 @@ test('a network drop shows Reconnecting and recovers', async ({ browser }) => {
   await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeHidden({ timeout: 60_000 });
   await expect(tiles(guest.page)).toHaveCount(2);
   await expect(tiles(host.page)).toHaveCount(2);
+
+  await guest.context.close();
+  await host.context.close();
+});
+
+test('after a long outage a guest comes back as the same person, camera on, without asking again', async ({ browser }) => {
+  // LiveKit gives up on resuming after about 50 seconds; PlainCall then joins again.
+  test.setTimeout(180_000);
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: noMedia });
+  const guest = await newUser(browser, { preferences: { ...noMedia, cameraOn: true } });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await openPeople(host.page);
+  await host.page.getByRole('button', { name: 'Lock room' }).click();
+  await expect(host.page.getByRole('button', { name: 'Unlock room' })).toBeVisible();
+
+  await guest.context.setOffline(true);
+  // The guest's own view empties once LiveKit has given up.
+  await expect(tiles(guest.page)).toHaveCount(1, { timeout: 90_000 });
+  await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeVisible();
+  await guest.context.setOffline(false);
+
+  await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeHidden({ timeout: 30_000 });
+  await expect(tiles(guest.page)).toHaveCount(2);
+  await expect(tiles(host.page)).toHaveCount(2);
+  await expectVideo(host.page, remoteVideo('Gus'));
+  await expect(host.page.getByRole('button', { name: 'Let Gus in' })).toHaveCount(0);
 
   await guest.context.close();
   await host.context.close();
@@ -236,7 +238,7 @@ test('copy link puts the room address on the clipboard', async ({ browser }) => 
   const room = randomRoom();
   const { context, page } = await newUser(browser, { preferences: noMedia });
   await joinCall(page, room, 'Hal', { key });
-  await page.getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Copy link' }).click();
   await expect(page.locator('.toast')).toContainText('Link copied');
   const origin = new URL(page.url()).origin;
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/${room}`);
@@ -270,4 +272,106 @@ test('nothing the user sees names the media server', async ({ browser }) => {
   const appOrigin = new URL(page.url()).origin;
   for (const url of scripts.filter((u) => u.startsWith(appOrigin))) expect(url).not.toMatch(/livekit/i);
   await context.close();
+});
+
+test('keyboard shortcuts work the call, and typing in chat is left alone', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: { ...noMedia, micOn: true } });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  const page = host.page;
+
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  // Hold Space to talk.
+  await page.keyboard.down(' ');
+  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+  await page.keyboard.up(' ');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('mmm');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Unmute' })).toHaveAttribute('aria-keyshortcuts', 'M');
+
+  await host.context.close();
+});
+
+test('alone you see the link to share; one to one your own tile moves to a corner you can drag', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser);
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  const waiting = host.page.getByRole('region', { name: 'Waiting for others' });
+  await expect(waiting).toBeVisible();
+  await expect(waiting).toContainText(room);
+
+  const guest = await newUser(browser);
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await expect(waiting).toBeHidden();
+  const self = tile(host.page, 'Hal (you)');
+  await expect(self).toHaveClass(/self-view/);
+  await expect(self).toHaveAttribute('data-corner', 'bottom-right');
+
+  // Drag it to the top left.
+  const box = (await self.boundingBox())!;
+  await host.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await host.page.mouse.down();
+  await host.page.mouse.move(40, 80, { steps: 8 });
+  await host.page.mouse.up();
+  await expect(self).toHaveAttribute('data-corner', 'top-left');
+  // Without dragging: the tile's own button moves it on.
+  await self.getByRole('button', { name: 'Move your tile to the next corner' }).click();
+  await expect(self).toHaveAttribute('data-corner', 'top-right');
+
+  // A third person turns it back into a grid.
+  const third = await newUser(browser);
+  await joinCall(third.page, room, 'Ivy', { count: 3 });
+  await expect(self).not.toHaveClass(/self-view/);
+
+  for (const u of [host, guest, third]) await u.context.close();
+});
+
+test('the start page lists rooms this browser joined, and forgets one on request', async ({ browser }) => {
+  const room = randomRoom();
+  const user = await newUser(browser, { preferences: noMedia });
+  await joinCall(user.page, room, 'Hal', { key: needKey() });
+  await user.page.getByRole('button', { name: 'Leave' }).click();
+  await user.page.goto('/');
+  const recent = user.page.getByRole('navigation', { name: 'Recent rooms' });
+  await expect(recent.getByRole('link', { name: room })).toHaveAttribute('href', `/${room}`);
+  await recent.getByRole('button', { name: `Forget ${room}` }).click();
+  await expect(recent).toHaveCount(0);
+  await user.page.reload();
+  await expect(user.page.getByRole('navigation', { name: 'Recent rooms' })).toHaveCount(0);
+  await user.context.close();
+});
+
+test('the lobby plays a test sound on the speaker', async ({ browser }) => {
+  const user = await newUser(browser, { preferences: noMedia });
+  await openLobby(user.page, randomRoom(), 'Hal');
+  await user.page.getByText('Camera and microphone').click();
+  await user.page.getByRole('button', { name: 'Test speaker' }).click();
+  await expect(user.page.getByText('Playing a chime.')).toBeVisible();
+  await user.context.close();
+});
+
+test('Settings shows how the connection carries media', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser);
+  const guest = await newUser(browser);
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await openSettings(host.page);
+  const details = host.page.getByRole('region', { name: 'Connection' });
+  await expect(details).toContainText('Direct, UDP');
+  await expect(details).toContainText(/Round trip\s*\d+ ms/);
+  await expect(details).toContainText(/Sending camera\s*\d+×\d+, \d+ fps, VP8, [\d.]+ (k|M)bps/);
+  await expect(details).toContainText(/Receiving\s*\d+ streams?, [\d.]+ (k|M)bps/);
+  for (const u of [host, guest]) await u.context.close();
 });

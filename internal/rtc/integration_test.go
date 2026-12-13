@@ -32,8 +32,18 @@ func liveClient(t *testing.T) (*Client, string) {
 
 func TestLiveKitAcceptsJoinTokens(t *testing.T) {
 	c, base := liveClient(t)
+	// LiveKit runs without auto_create, so a host opens the room first.
+	ctx := context.Background()
+	if _, err := c.OpenRoom(ctx, "integration-room", 6); err != nil {
+		t.Fatalf("OpenRoom: %v", err)
+	}
+	t.Cleanup(func() { _ = c.End(ctx, "integration-room") })
 	for _, role := range []Role{RoleGuest, RoleMember} {
-		token, err := c.JoinToken("integration-room", "Ada", role)
+		identity, err := NewIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := c.JoinToken("integration-room", identity, "Ada", role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +69,7 @@ func TestLiveKitRoomLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Presence on a missing room: %v", err)
 	}
-	if presence != (Presence{}) {
+	if presence.Room != (Room{}) || presence.MemberPresent || len(presence.People) != 0 {
 		t.Errorf("a missing room should be empty and unlocked, got %+v", presence)
 	}
 
@@ -67,20 +77,18 @@ func TestLiveKitRoomLifecycle(t *testing.T) {
 		t.Errorf("SetLocked on a missing room = %v, want ErrNotFound", err)
 	}
 
-	// The first host to open a room decides its preset, and a second call
-	// returns the room as it is.
-	opened, err := c.OpenRoom(ctx, room, QualityLow, 6)
-	if err != nil || opened.Quality != QualityLow {
-		t.Fatalf("OpenRoom = %+v, %v", opened, err)
-	}
-	if again, err := c.OpenRoom(ctx, room, QualityMeeting, 6); err != nil || again.Quality != QualityLow {
-		t.Errorf("a second OpenRoom = %+v, %v; the first preset should win", again, err)
+	// A second OpenRoom returns the room as it is, lock included.
+	if _, err := c.OpenRoom(ctx, room, 6); err != nil {
+		t.Fatalf("OpenRoom: %v", err)
 	}
 	if err := c.SetLocked(ctx, room, true); err != nil {
 		t.Fatalf("SetLocked: %v", err)
 	}
-	if presence, err = c.Presence(ctx, room); err != nil || !presence.Locked || presence.Quality != QualityLow {
-		t.Errorf("Presence after locking = %+v, %v; the preset must survive locking", presence, err)
+	if again, err := c.OpenRoom(ctx, room, 6); err != nil || !again.Locked {
+		t.Errorf("a second OpenRoom = %+v, %v; the lock should survive", again, err)
+	}
+	if presence, err = c.Presence(ctx, room); err != nil || !presence.Locked {
+		t.Errorf("Presence after locking = %+v, %v", presence, err)
 	}
 	if err := c.SetLocked(ctx, room, false); err != nil {
 		t.Fatal(err)

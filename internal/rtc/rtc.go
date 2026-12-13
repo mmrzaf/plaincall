@@ -34,51 +34,24 @@ const (
 const RoleAttribute = "role"
 
 const (
-	joinTokenTTL   = 10 * time.Minute
+	// A join token is used within seconds of being issued. Once connected,
+	// LiveKit hands the participant its own refreshed tokens, valid for ten
+	// minutes, so this lifetime only bounds how long an unused token works.
+	joinTokenTTL   = time.Minute
 	adminTokenTTL  = time.Minute
 	requestTimeout = 8 * time.Second
 	maxResponse    = 1 << 20
+	maxWebhookBody = 1 << 20
 )
 
 // ErrNotFound is returned when LiveKit reports that a room or participant
 // does not exist.
 var ErrNotFound = errors.New("not found")
 
-// Quality is a room's media preset. A host picks it when starting the room,
-// and every browser in the room applies it to its camera and screen share.
-type Quality string
-
-const (
-	// QualityPresentation favours sharp slides: full-size screen shares at a low
-	// frame rate.
-	QualityPresentation Quality = "presentation"
-	// QualityMeeting favours smooth motion, for demos and video.
-	QualityMeeting Quality = "meeting"
-	// QualityLow saves bandwidth with smaller video and a lower frame rate.
-	QualityLow Quality = "low"
-)
-
-// DefaultQuality is used when a room has no preset.
-const DefaultQuality = QualityPresentation
-
-// ParseQuality reports whether raw names a preset. An empty string means the
-// default.
-func ParseQuality(raw string) (Quality, bool) {
-	switch q := Quality(raw); q {
-	case "":
-		return DefaultQuality, true
-	case QualityPresentation, QualityMeeting, QualityLow:
-		return q, true
-	}
-	return "", false
-}
-
 // Room describes a room as LiveKit reports it.
 type Room struct {
-	// Locked is true while the room refuses new guests.
+	// Locked is true while new guests must ask to join.
 	Locked bool
-	// Quality is the room's preset, or empty when it has none.
-	Quality Quality
 	// Participants is the number of people connected.
 	Participants int
 }
@@ -88,6 +61,17 @@ type Presence struct {
 	Room
 	// MemberPresent is true while at least one member is in the room.
 	MemberPresent bool
+	// People are everyone connected.
+	People []Person
+}
+
+// Identities returns the identities of everyone in people.
+func Identities(people []Person) []string {
+	out := make([]string, len(people))
+	for i, p := range people {
+		out[i] = p.Identity
+	}
+	return out
 }
 
 // Client talks to one LiveKit server.
@@ -97,6 +81,20 @@ type Client struct {
 	secret []byte
 	http   *http.Client
 	now    func() time.Time
+	// observe, when set, hears about every call to LiveKit's API.
+	observe func(method string, took time.Duration, err error)
+}
+
+// Observe makes fn hear about every call to LiveKit's API, for metrics.
+// Call it before the client is used.
+func (c *Client) Observe(fn func(method string, took time.Duration, err error)) {
+	c.observe = fn
+}
+
+// Ready reports whether LiveKit's API answers with these credentials. It
+// asks for one room that never exists, so the answer stays small.
+func (c *Client) Ready(ctx context.Context) error {
+	return c.call(ctx, "ListRooms", "", map[string]any{"names": []string{"plaincall-readiness-probe"}}, nil)
 }
 
 // New returns a Client for the LiveKit server at apiURL, which is an http or
@@ -111,12 +109,9 @@ func New(apiURL, apiKey, apiSecret string) *Client {
 	}
 }
 
-// JoinToken returns an access token that lets one participant join room.
-func (c *Client) JoinToken(room, name string, role Role) (string, error) {
-	identity, err := newIdentity()
-	if err != nil {
-		return "", err
-	}
+// JoinToken returns an access token that lets the participant with identity
+// join room. Identities come from NewIdentity.
+func (c *Client) JoinToken(room, identity, name string, role Role) (string, error) {
 	claims := accessClaims{
 		Issuer:     c.key,
 		Subject:    identity,
@@ -157,19 +152,22 @@ func (c *Client) Presence(ctx context.Context, room string) (Presence, error) {
 	}
 	presence.Participants = countConnected(people)
 	for _, p := range people {
-		if p.State != "DISCONNECTED" && p.Attributes[RoleAttribute] == string(RoleMember) {
+		if p.State == "DISCONNECTED" {
+			continue
+		}
+		role := roleOf(p.Attributes)
+		presence.People = append(presence.People, Person{Identity: p.Identity, Role: role})
+		if role == RoleMember {
 			presence.MemberPresent = true
-			break
 		}
 	}
 	return presence, nil
 }
 
-// OpenRoom creates room with the given preset and participant limit, or returns
-// the room as it already is. When two hosts start a room at the same moment,
-// the first one's preset wins.
-func (c *Client) OpenRoom(ctx context.Context, room string, quality Quality, maxParticipants int) (Room, error) {
-	metadata, err := json.Marshal(roomMetadata{Quality: quality})
+// OpenRoom creates room, unlocked and with the given participant limit, or
+// returns the room as it already is.
+func (c *Client) OpenRoom(ctx context.Context, room string, maxParticipants int) (Room, error) {
+	metadata, err := json.Marshal(roomMetadata{})
 	if err != nil {
 		return Room{}, err
 	}
@@ -225,7 +223,7 @@ type liveRoom struct {
 // so Participants is left for the caller to fill in.
 func (r liveRoom) info() Room {
 	m := parseMetadata(r.Metadata)
-	return Room{Locked: m.Locked, Quality: m.Quality}
+	return Room{Locked: m.Locked}
 }
 
 // Remove disconnects one participant from room.
@@ -278,6 +276,51 @@ func (c *Client) muteMicrophone(ctx context.Context, room string, p participant)
 	}, nil)
 }
 
+// Person is someone connected to a room.
+type Person struct {
+	Identity string
+	Role     Role
+}
+
+// People lists who is connected to room. A room that does not exist has
+// nobody in it.
+func (c *Client) People(ctx context.Context, room string) ([]Person, error) {
+	people, err := c.participants(ctx, room)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Person
+	for _, p := range people {
+		if p.State != "DISCONNECTED" {
+			out = append(out, Person{Identity: p.Identity, Role: roleOf(p.Attributes)})
+		}
+	}
+	return out, nil
+}
+
+// SendData delivers a reliable data message on topic to the participants
+// named in to. Receivers see it as coming from the server, not from a
+// participant, so nobody in the room can forge one.
+func (c *Client) SendData(ctx context.Context, room, topic string, data []byte, to []string) error {
+	return c.call(ctx, "SendData", room, map[string]any{
+		"room":                  room,
+		"data":                  base64.StdEncoding.EncodeToString(data),
+		"kind":                  "RELIABLE",
+		"topic":                 topic,
+		"destinationIdentities": to,
+	}, nil)
+}
+
+func roleOf(attributes map[string]string) Role {
+	if attributes[RoleAttribute] == string(RoleMember) {
+		return RoleMember
+	}
+	return RoleGuest
+}
+
 type participant struct {
 	Identity   string            `json:"identity"`
 	State      string            `json:"state"`
@@ -317,17 +360,17 @@ func (c *Client) End(ctx context.Context, room string) error {
 	return c.call(ctx, "DeleteRoom", room, map[string]any{"room": room}, nil)
 }
 
-// SetLocked locks or unlocks room for new guests. The flag lives in the room's
-// metadata next to the preset, so it lasts as long as the room does.
+// SetLocked locks or unlocks room. The flag lives in the room's metadata, so it
+// lasts as long as the room does.
 func (c *Client) SetLocked(ctx context.Context, room string, locked bool) error {
-	info, found, err := c.lookup(ctx, room)
+	_, found, err := c.lookup(ctx, room)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("livekit UpdateRoomMetadata: room does not exist: %w", ErrNotFound)
 	}
-	metadata, err := json.Marshal(roomMetadata{Locked: locked, Quality: info.Quality})
+	metadata, err := json.Marshal(roomMetadata{Locked: locked})
 	if err != nil {
 		return err
 	}
@@ -335,20 +378,15 @@ func (c *Client) SetLocked(ctx context.Context, room string, locked bool) error 
 }
 
 // roomMetadata is what PlainCall keeps in a room's metadata. Browsers read it
-// too: the app looks at "locked" and "quality".
+// too, to show the lock.
 type roomMetadata struct {
-	Locked  bool    `json:"locked"`
-	Quality Quality `json:"quality,omitempty"`
+	Locked bool `json:"locked"`
 }
 
-// parseMetadata reads a room's metadata. Anything unreadable or unknown counts
-// as absent.
+// parseMetadata reads a room's metadata. Anything unreadable counts as absent.
 func parseMetadata(raw string) roomMetadata {
 	var m roomMetadata
 	_ = json.Unmarshal([]byte(raw), &m)
-	if _, ok := ParseQuality(string(m.Quality)); !ok {
-		m.Quality = ""
-	}
 	return m
 }
 
@@ -390,7 +428,11 @@ func (c *Client) adminToken(room string) (string, error) {
 }
 
 // call invokes one method of LiveKit's RoomService.
-func (c *Client) call(ctx context.Context, method, room string, in, out any) error {
+func (c *Client) call(ctx context.Context, method, room string, in, out any) (err error) {
+	if c.observe != nil {
+		started := c.now()
+		defer func() { c.observe(method, c.now().Sub(started), err) }()
+	}
 	token, err := c.adminToken(room)
 	if err != nil {
 		return err
@@ -436,7 +478,8 @@ func (c *Client) call(ctx context.Context, method, room string, in, out any) err
 	return nil
 }
 
-func newIdentity() (string, error) {
+// NewIdentity returns a fresh, unguessable participant identity.
+func NewIdentity() (string, error) {
 	buf := make([]byte, 12)
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("generate participant identity: %w", err)

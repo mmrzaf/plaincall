@@ -151,3 +151,23 @@ func TestKeysMatch(t *testing.T) {
 		t.Error("Match accepted an empty key")
 	}
 }
+
+func TestMetricsAddr(t *testing.T) {
+	for raw, wantErr := range map[string]bool{
+		"":               false,
+		"127.0.0.1:9090": false,
+		":9090":          false,
+		"9090":           true,
+		":8080":          true, // the public address
+	} {
+		values := validEnv()
+		values["PLAINCALL_METRICS_ADDR"] = raw
+		cfg, err := Load(env(values))
+		if (err != nil) != wantErr {
+			t.Errorf("PLAINCALL_METRICS_ADDR=%q: err = %v, want error %v", raw, err, wantErr)
+		}
+		if err == nil && cfg.MetricsAddr != raw {
+			t.Errorf("PLAINCALL_METRICS_ADDR=%q: got %q", raw, cfg.MetricsAddr)
+		}
+	}
+}

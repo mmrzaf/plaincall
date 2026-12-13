@@ -67,11 +67,10 @@ export async function joinCall(
   page: Page,
   room: string,
   name: string,
-  options: { key?: string; count?: number; quality?: string } = {},
+  options: { key?: string; count?: number } = {},
 ): Promise<void> {
   await openLobby(page, room, name);
   if (options.key) await useKey(page, options.key);
-  if (options.quality) await page.getByLabel('Room style').selectOption(options.quality);
   await page.getByRole('button', { name: 'Join call' }).click();
   await expect(tiles(page)).toHaveCount(options.count ?? 1);
 }
@@ -109,6 +108,10 @@ export interface VideoSender {
   /** One entry per published layer, highest quality last. */
   layers: { rid?: string; maxBitrate?: number; maxFramerate?: number }[];
   screen: boolean;
+  contentHint: string;
+  degradationPreference?: string;
+  /** The frame rate the capture runs at. */
+  frameRate?: number;
 }
 
 /** What this page is really sending: each video sender's layers. */
@@ -119,10 +122,40 @@ export async function videoSenders(page: Page): Promise<VideoSender[]> {
     for (const pc of pcs) {
       for (const sender of pc.getSenders()) {
         if (sender.track?.kind !== 'video') continue;
-        const encodings = sender.getParameters().encodings ?? [];
+        const parameters = sender.getParameters() as RTCRtpSendParameters & { degradationPreference?: string };
+        const hint = sender.track.contentHint;
         out.push({
-          layers: encodings.map((e) => ({ rid: e.rid, maxBitrate: e.maxBitrate, maxFramerate: e.maxFramerate })),
-          screen: sender.track.contentHint === 'text' || sender.track.contentHint === 'motion' || sender.track.contentHint === 'detail',
+          layers: (parameters.encodings ?? []).map((e) => ({ rid: e.rid, maxBitrate: e.maxBitrate, maxFramerate: e.maxFramerate })),
+          screen: hint === 'text' || hint === 'motion' || hint === 'detail',
+          contentHint: hint,
+          degradationPreference: parameters.degradationPreference,
+          frameRate: sender.track.getSettings().frameRate,
+        });
+      }
+    }
+    return out;
+  });
+}
+
+/**
+ * What this page sends as audio: each sender's bitrate cap, and whether the
+ * media server agreed to receive it in stereo.
+ */
+export async function audioSenders(page: Page): Promise<{ maxBitrate?: number; stereo: boolean }[]> {
+  return page.evaluate(() => {
+    const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs;
+    const out: { maxBitrate?: number; stereo: boolean }[] = [];
+    for (const pc of pcs) {
+      const sections = (pc.remoteDescription?.sdp ?? '').split('\r\nm=');
+      for (const transceiver of pc.getTransceivers()) {
+        const sender = transceiver.sender;
+        if (sender.track?.kind !== 'audio' || transceiver.currentDirection === 'inactive') continue;
+        const section = sections.find((m) => m.includes(`\r\na=mid:${transceiver.mid}\r\n`)) ?? '';
+        const opus = /a=rtpmap:(\d+) opus\//i.exec(section)?.[1];
+        const fmtp = new RegExp(`a=fmtp:${opus} ([^\r\n]*)`).exec(section)?.[1] ?? '';
+        out.push({
+          maxBitrate: sender.getParameters().encodings?.[0]?.maxBitrate,
+          stereo: fmtp.split(';').some((param) => param.trim() === 'stereo=1'),
         });
       }
     }
@@ -155,7 +188,7 @@ function adminToken(): string {
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
-async function roomService(method: string, body: unknown): Promise<any> {
+export async function roomService(method: string, body: unknown): Promise<any> {
   const api = (process.env['LIVEKIT_API_URL'] ?? '').replace(/\/+$/, '');
   const res = await fetch(`${api}/twirp/livekit.RoomService/${method}`, {
     method: 'POST',
@@ -177,4 +210,53 @@ export async function deleteTestRooms(): Promise<number> {
     deleted++;
   }
   return deleted;
+}
+
+/** Identities of everyone LiveKit lists in `room`, or none when it does not exist. */
+export async function identitiesIn(room: string): Promise<string[]> {
+  const { participants = [] } = await roomService('ListParticipants', { room }).catch(() => ({ participants: [] }));
+  return (participants as { identity: string }[]).map((p) => p.identity);
+}
+
+/** Room names LiveKit currently knows. */
+export async function roomNames(): Promise<string[]> {
+  const { rooms = [] } = await roomService('ListRooms', {});
+  return (rooms as { name: string }[]).map((r) => r.name);
+}
+
+/** The participant identity inside a LiveKit access token. */
+export function tokenIdentity(token: string): string {
+  const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { sub?: string };
+  return payload.sub ?? '';
+}
+
+/**
+ * Makes the app in `page` join with a grant it was given earlier, as someone
+ * who kept an old token would, instead of asking the server for a new one.
+ */
+export async function replayGrant(page: Page, grant: { url: string; token: string }): Promise<void> {
+  await page.route('**/api/join', (route) =>
+    route.fulfill({ json: { ...grant, role: 'guest' } }),
+  );
+}
+
+/** Asks PlainCall to join `room` as a guest and returns the grant. */
+export async function guestGrant(room: string, name: string): Promise<{ url: string; token: string }> {
+  const res = await fetch(`${BASE}/api/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ room, name }),
+  });
+  if (!res.ok) throw new Error(`join as guest: ${res.status}`);
+  return res.json();
+}
+
+/** Calls a host endpoint for `room` with the member key. */
+export async function hostAction(room: string, action: string, body?: unknown): Promise<number> {
+  const res = await fetch(`${BASE}/api/rooms/${room}/${action}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${needKey()}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return res.status;
 }

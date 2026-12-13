@@ -4,27 +4,17 @@ Playwright tests that drive real browsers through PlainCall against a real LiveK
 
 ## Run
 
-1. Start LiveKit (`livekit-server --dev` uses the keys `devkey` / `secret`).
-2. Build and start PlainCall with a member key, for example:
+```sh
+cd e2e && npm ci && npx playwright install chromium firefox webkit   # once
+make e2e                                    # from the repository root
+scripts/e2e.sh --project=chromium tests/chat.spec.ts   # a subset
+```
 
-   ```sh
-   make build
-   export LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_URL=http://127.0.0.1:7880
-   export LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret
-   export PLAINCALL_KEYS="test:$(openssl rand -hex 16)"
-   PLAINCALL_ADDR=127.0.0.1:8080 ./bin/plaincall
-   ```
+`scripts/e2e.sh` builds PlainCall, starts a LiveKit configured like the deployed one and a PlainCall with a fresh member key, runs Playwright with any arguments you give, and stops both. It needs `livekit-server` on `PATH`. Set `LIVEKIT_PORT` (default 7880, media on the next two ports) and `PLAINCALL_PORT` (default 8080) when those are taken, and `SKIP_BUILD=1` to reuse `bin/plaincall`.
 
-3. In another shell, with the same LiveKit variables set:
+LiveKit advertises this machine's LAN address, not loopback, because Firefox will not send media to a loopback address. Set `LIVEKIT_NODE_IP` if the address it picks is wrong.
 
-   ```sh
-   export PLAINCALL_URL=http://127.0.0.1:8080
-   export PLAINCALL_KEY=<the secret after "test:">
-   cd e2e && npm ci && npx playwright install chromium firefox webkit
-   make e2e            # from the repository root
-   ```
-
-Set `PLAINCALL_BIN` to run the failure test with another binary (default `bin/plaincall`).
+The failure test starts extra PlainCall instances from `bin/plaincall`; set `PLAINCALL_BIN` to use another binary.
 
 ## What runs
 
@@ -33,7 +23,5 @@ Set `PLAINCALL_BIN` to run the failure test with another binary (default `bin/pl
 - **WebKit** runs only the landing and the lobby load, because it has no fake media devices.
 
 Each test uses a random `e2e-xxxxxxxx` room. When the run ends, every LiveKit room whose name starts with `e2e-` is deleted through `RoomService/DeleteRoom`. This needs `LIVEKIT_API_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`; without them nothing is deleted.
-
-The wrong-key tests count against the server's limit of ten wrong keys per address per ten minutes, so restart PlainCall between full runs if you repeat them quickly.
 
 The test machine must reach LiveKit's media ports (7881/tcp, 7882/udp) and the node address it advertises. If signalling works but media never flows, check that first.

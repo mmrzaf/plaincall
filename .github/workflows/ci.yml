@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GOLANGCI_LINT_VERSION: v2.13.2
+  GOLANGCI_LINT_VERSION: v2.16.0
   GOVULNCHECK_VERSION: v1.6.0
   LIVEKIT_IMAGE: livekit/livekit-server:v1.13.7
 
@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # The newest 1.27 patch: they carry the standard library's security fixes.
+          check-latest: true
           cache: true
 
       - name: Formatting
@@ -90,7 +92,8 @@ jobs:
       LIVEKIT_URL: ws://127.0.0.1:7880
       LIVEKIT_API_URL: http://127.0.0.1:7880
       LIVEKIT_API_KEY: devkey
-      LIVEKIT_API_SECRET: secret
+      LIVEKIT_API_SECRET: devsecretdevsecretdevsecretdevsecret
+      PLAINCALL_ADDR: 127.0.0.1:8080
       PLAINCALL_URL: http://127.0.0.1:8080
     steps:
       - uses: actions/checkout@v6
@@ -100,6 +103,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # The newest 1.27 patch: they carry the standard library's security fixes.
+          check-latest: true
           cache: true
 
       - uses: actions/setup-node@v6
@@ -110,9 +115,15 @@ jobs:
             web/package-lock.json
             e2e/package-lock.json
 
+      # Configured like the deployed LiveKit: no rooms made on demand, and
+      # webhooks to PlainCall, which locks and removals rely on.
       - name: Start LiveKit
         run: |
-          docker run -d --name livekit --network host "$LIVEKIT_IMAGE" --dev
+          source scripts/local-livekit.sh
+          write_livekit_config "$RUNNER_TEMP/livekit.yaml"
+          docker run -d --name livekit --network host \
+            -v "$RUNNER_TEMP/livekit.yaml:/etc/livekit.yaml:ro" \
+            "$LIVEKIT_IMAGE" --config /etc/livekit.yaml
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:7880/ >/dev/null 2>&1 && exit 0
             sleep 1
@@ -123,6 +134,8 @@ jobs:
       - name: Go tests against LiveKit
         env:
           LIVEKIT_TEST_URL: http://127.0.0.1:7880
+          LIVEKIT_TEST_KEY: ${{ env.LIVEKIT_API_KEY }}
+          LIVEKIT_TEST_SECRET: ${{ env.LIVEKIT_API_SECRET }}
         run: go test -count=1 ./internal/rtc
 
       - name: Build PlainCall
@@ -134,7 +147,7 @@ jobs:
         run: |
           key="$(openssl rand -hex 16)"
           echo "PLAINCALL_KEY=$key" >> "$GITHUB_ENV"
-          PLAINCALL_ADDR=127.0.0.1:8080 PLAINCALL_KEYS="ci:$key" ./bin/plaincall > plaincall.log 2>&1 &
+          PLAINCALL_KEYS="ci:$key" ./bin/plaincall > plaincall.log 2>&1 &
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && exit 0
             sleep 1

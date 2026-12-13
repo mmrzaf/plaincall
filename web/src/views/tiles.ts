@@ -24,6 +24,8 @@ export interface StageState {
   mirrorSelf: boolean;
   /** The person shown large by this viewer, if any. */
   pinned?: string;
+  /** Whoever has a hand up. */
+  hands: { has(identity: string): boolean };
 }
 
 /**
@@ -39,11 +41,63 @@ export class Stage {
   private readonly pinnedTiles = new Map<string, Tile>();
   private readonly observer: ResizeObserver;
   private tileCount = 1;
+  /** Where your own small tile sits when it is in a corner. */
+  private corner: Corner = 'bottom-right';
+  /** Moves your corner tile without dragging, for keyboards and switches. */
+  private readonly moveSelf = h(
+    'button',
+    { class: 'tile-move', type: 'button', 'aria-label': 'Move your tile to the next corner', title: 'Move to the next corner' },
+    icon('move', 16),
+  );
 
-  constructor(private readonly onPin: (identity: string) => void = () => {}) {
-    this.el = h('main', { class: 'stage' }, this.screens, this.grid);
+  /**
+   * @param waiting What to show while nobody else is in the call.
+   */
+  constructor(
+    private readonly onPin: (identity: string) => void = () => {},
+    private readonly waiting: HTMLElement = h('div'),
+  ) {
+    this.waiting.classList.add('waiting-others');
+    this.el = h('main', { class: 'stage' }, this.screens, this.grid, this.waiting);
     this.observer = new ResizeObserver(() => this.fit());
     this.observer.observe(this.grid);
+    this.el.addEventListener('pointerdown', (event) => this.dragSelf(event));
+    this.moveSelf.addEventListener('click', () => {
+      const order: Corner[] = ['bottom-right', 'bottom-left', 'top-left', 'top-right'];
+      this.corner = order[(order.indexOf(this.corner) + 1) % order.length] as Corner;
+      const tile = this.moveSelf.closest<HTMLElement>('.self-view');
+      if (tile) tile.dataset['corner'] = this.corner;
+    });
+  }
+
+  /** Lets your own corner tile be dragged out of the way; it settles in the nearest corner. */
+  private dragSelf(event: PointerEvent): void {
+    const tile = event.target instanceof Element ? event.target.closest<HTMLElement>('.self-view') : null;
+    if (!tile || (event.target instanceof Element && event.target.closest('button')) || event.button !== 0) return;
+    event.preventDefault();
+    tile.setPointerCapture(event.pointerId);
+    tile.classList.add('dragging');
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const move = (e: PointerEvent): void => {
+      tile.style.translate = `${e.clientX - startX}px ${e.clientY - startY}px`;
+    };
+    const drop = (): void => {
+      tile.removeEventListener('pointermove', move);
+      tile.removeEventListener('pointerup', drop);
+      tile.removeEventListener('pointercancel', drop);
+      tile.classList.remove('dragging');
+      const stage = this.el.getBoundingClientRect();
+      const box = tile.getBoundingClientRect();
+      const right = box.left + box.width / 2 > stage.left + stage.width / 2;
+      const bottom = box.top + box.height / 2 > stage.top + stage.height / 2;
+      this.corner = `${bottom ? 'bottom' : 'top'}-${right ? 'right' : 'left'}`;
+      tile.dataset['corner'] = this.corner;
+      tile.style.translate = '';
+    };
+    tile.addEventListener('pointermove', move);
+    tile.addEventListener('pointerup', drop);
+    tile.addEventListener('pointercancel', drop);
   }
 
   destroy(): void {
@@ -58,7 +112,7 @@ export class Stage {
     participants.forEach((participant, index) => {
       const tile = cameraTiles[index] as Tile;
       const local = participant === room.localParticipant;
-      this.updateCamera(tile, participant, local, local && state.mirrorSelf);
+      this.updateCamera(tile, participant, local, local && state.mirrorSelf, state.hands.has(participant.identity));
       const pinned = participant.identity === state.pinned;
       tile.el.classList.toggle('pinned', pinned);
       if (tile.pin) {
@@ -75,7 +129,7 @@ export class Stage {
     featured.forEach((participant, index) => {
       const tile = pinnedTiles[index] as Tile;
       const local = participant === room.localParticipant;
-      this.updateCamera(tile, participant, local, local && state.mirrorSelf);
+      this.updateCamera(tile, participant, local, local && state.mirrorSelf, state.hands.has(participant.identity));
       tile.pin?.setAttribute('aria-label', `Unpin ${displayName(participant)}`);
     });
 
@@ -92,7 +146,20 @@ export class Stage {
 
     this.el.classList.toggle('sharing', large.length > 0);
     this.screens.dataset['count'] = String(large.length);
-    this.tileCount = participants.length;
+
+    // Alone, or with one other person and nothing shared, your own tile moves
+    // to a corner: the other person fills the stage, or the stage says who
+    // to invite.
+    const others = participants.length - 1;
+    const cornered = large.length === 0 && others <= 1;
+    const self = cameraTiles[0] as Tile;
+    self.el.classList.toggle('self-view', cornered);
+    self.el.dataset['corner'] = this.corner;
+    if (this.moveSelf.parentElement !== self.media) self.media.append(this.moveSelf);
+    this.moveSelf.hidden = !cornered;
+    this.el.classList.toggle('alone', cornered && others === 0);
+    this.waiting.hidden = !(cornered && others === 0);
+    this.tileCount = cornered ? 1 : participants.length;
     this.fit();
   }
 
@@ -107,7 +174,7 @@ export class Stage {
     this.grid.style.setProperty('--tile-h', `${layout.tileHeight}px`);
   }
 
-  private updateCamera(tile: Tile, participant: Participant, local: boolean, mirror: boolean): void {
+  private updateCamera(tile: Tile, participant: Participant, local: boolean, mirror: boolean, hand: boolean): void {
     const publication = participant.getTrackPublication(Track.Source.Camera);
     setVideo(tile, publication && !publication.isMuted ? publication.track : undefined);
     tile.video.classList.toggle('mirror', mirror);
@@ -120,6 +187,7 @@ export class Stage {
     const quality = participant.connectionQuality;
     tile.badges.replaceChildren(
       ...[
+        hand ? badge('hand', 'Hand raised', 'hand') : null,
         participant.attributes['role'] === 'member' ? badge('crown', 'Host') : null,
         participant.isMicrophoneEnabled ? null : badge('micOff', 'Muted'),
         quality === 'poor' || quality === 'lost' ? badge('signalLow', 'Poor connection', 'warn') : null,
@@ -148,6 +216,8 @@ export class Stage {
   }
 }
 
+type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
 function createTile(identity: string, className: string, onPin?: (identity: string) => void, pinned = false): Tile {
   const video = h('video', { autoplay: true, playsInline: true, muted: true });
   const avatar = h('div', { class: 'avatar', 'aria-hidden': 'true' });
@@ -159,6 +229,12 @@ function createTile(identity: string, className: string, onPin?: (identity: stri
       )
     : undefined;
   const media = h('div', { class: 'tile-media' }, video, avatar, pin);
+  // The avatar stays until a picture arrives, so a tile is never a black box.
+  const showPicture = (): void => {
+    media.classList.toggle('has-video', video.srcObject !== null && video.readyState >= 2);
+  };
+  video.addEventListener('loadeddata', showPicture);
+  video.addEventListener('emptied', showPicture);
   const label = h('span', { class: 'tile-name' });
   const badges = h('span', { class: 'tile-badges' });
   const el = h('article', { class: className }, media, h('div', { class: 'tile-bar' }, label, badges));
@@ -172,7 +248,7 @@ function setVideo(tile: Tile, track: Track | undefined): void {
     tile.track = track;
     track?.attach(tile.video);
   }
-  tile.media.classList.toggle('has-video', track !== undefined);
+  tile.media.classList.toggle('has-video', track !== undefined && tile.video.readyState >= 2);
 }
 
 function screenTrack(participant: Participant): Track | undefined {
@@ -180,7 +256,7 @@ function screenTrack(participant: Participant): Track | undefined {
   return publication && !publication.isMuted ? publication.track : undefined;
 }
 
-function badge(name: 'crown' | 'micOff' | 'signalLow', title: string, kind = ''): HTMLElement {
+function badge(name: 'crown' | 'hand' | 'micOff' | 'signalLow', title: string, kind = ''): HTMLElement {
   return h('span', { class: `badge ${kind}`.trim(), title }, icon(name, 14));
 }
 

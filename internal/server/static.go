@@ -33,14 +33,13 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	index, err := fs.ReadFile(s.assets, "index.html")
-	if err != nil {
+	if s.index == nil {
 		http.Error(w, "The web app has not been built. Run 'make web' first.", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(index)
+	_, _ = w.Write(s.index)
 }
 
 func isFile(fsys fs.FS, name string) bool {

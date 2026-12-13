@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,24 +21,12 @@ const (
 	testSecret = "test-secret-that-is-long-enough-1234"
 )
 
-func parseToken(t *testing.T, raw string) accessClaims {
-	t.Helper()
-	var claims accessClaims
-	_, err := jwt.ParseWithClaims(raw, &claims, func(*jwt.Token) (any, error) {
-		return []byte(testSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(testKey), jwt.WithExpirationRequired())
-	if err != nil {
-		t.Fatalf("token does not verify: %v", err)
-	}
-	return claims
-}
-
 func TestJoinToken(t *testing.T) {
 	c := New("http://unused", testKey, testSecret)
 	fixed := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return fixed }
 
-	raw, err := c.JoinToken("standup", "Ada Lovelace", RoleMember)
+	raw, err := c.JoinToken("standup", "p_ada", "Ada Lovelace", RoleMember)
 	if err != nil {
 		t.Fatalf("JoinToken: %v", err)
 	}
@@ -50,7 +40,7 @@ func TestJoinToken(t *testing.T) {
 	if claims.Issuer != testKey {
 		t.Errorf("issuer = %q", claims.Issuer)
 	}
-	if !strings.HasPrefix(claims.Subject, "p_") || len(claims.Subject) < 10 {
+	if claims.Subject != "p_ada" {
 		t.Errorf("identity = %q", claims.Subject)
 	}
 	if want := fixed.Add(joinTokenTTL); !claims.ExpiresAt.Equal(want) {
@@ -80,12 +70,57 @@ func TestJoinToken(t *testing.T) {
 	}
 }
 
-func TestJoinTokensHaveDistinctIdentities(t *testing.T) {
-	c := New("http://unused", testKey, testSecret)
-	a, _ := c.JoinToken("standup", "A", RoleGuest)
-	b, _ := c.JoinToken("standup", "A", RoleGuest)
-	if parseToken(t, a).Subject == parseToken(t, b).Subject {
-		t.Error("two joins produced the same identity")
+func TestNewIdentity(t *testing.T) {
+	a, err := NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := NewIdentity()
+	if a == b {
+		t.Error("two identities are the same")
+	}
+	if !strings.HasPrefix(a, "p_") || len(a) < 10 {
+		t.Errorf("identity = %q", a)
+	}
+}
+
+func TestPeopleAndSendData(t *testing.T) {
+	f, c := newFake(t)
+	f.responses["ListParticipants"] = `{"participants":[
+		{"identity":"p_host","state":"ACTIVE","attributes":{"role":"member"}},
+		{"identity":"p_guest","state":"JOINED","attributes":{"role":"guest"}},
+		{"identity":"p_gone","state":"DISCONNECTED","attributes":{"role":"guest"}}]}`
+	people, err := c.People(context.Background(), "standup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Person{{Identity: "p_host", Role: RoleMember}, {Identity: "p_guest", Role: RoleGuest}}
+	if len(people) != 2 || people[0] != want[0] || people[1] != want[1] {
+		t.Errorf("people = %+v", people)
+	}
+
+	if err := c.SendData(context.Background(), "standup", "plaincall.knocks", []byte(`{"a":1}`), []string{"p_host"}); err != nil {
+		t.Fatal(err)
+	}
+	req := f.requests["SendData"]
+	if req["room"] != "standup" || req["topic"] != "plaincall.knocks" || req["kind"] != "RELIABLE" || req["data"] != "eyJhIjoxfQ==" {
+		t.Errorf("request = %v", req)
+	}
+	if to, _ := req["destinationIdentities"].([]any); len(to) != 1 || to[0] != "p_host" {
+		t.Errorf("destinations = %v", req["destinationIdentities"])
+	}
+	if !f.claims["SendData"].Video.RoomAdmin || f.claims["SendData"].Video.Room != "standup" {
+		t.Errorf("grant = %+v", f.claims["SendData"].Video)
+	}
+}
+
+func TestPeopleInMissingRoom(t *testing.T) {
+	f, c := newFake(t)
+	f.status["ListParticipants"] = http.StatusNotFound
+	f.responses["ListParticipants"] = `{"code":"not_found","msg":"room does not exist"}`
+	people, err := c.People(context.Background(), "standup")
+	if err != nil || len(people) != 0 {
+		t.Errorf("people = %v, err = %v", people, err)
 	}
 }
 
@@ -170,10 +205,6 @@ func TestPresence(t *testing.T) {
 		{"locked room", `{"rooms":[{"name":"x","metadata":"{\"locked\":true}"}]}`,
 			`{"participants":[{"state":"ACTIVE","attributes":{"role":"member"}}]}`,
 			Presence{Room: Room{Locked: true, Participants: 1}, MemberPresent: true}},
-		{"room with a preset", `{"rooms":[{"name":"x","metadata":"{\"quality\":\"low\"}"}]}`,
-			`{"participants":[]}`, Presence{Room: Room{Quality: QualityLow}}},
-		{"unknown preset is ignored", `{"rooms":[{"name":"x","metadata":"{\"quality\":\"ultra\"}"}]}`,
-			`{"participants":[]}`, Presence{}},
 		{"unreadable metadata is unlocked", `{"rooms":[{"name":"x","metadata":"not json"}]}`,
 			`{"participants":[]}`, Presence{}},
 	}
@@ -186,44 +217,35 @@ func TestPresence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Presence: %v", err)
 			}
-			if got != tt.want {
+			if len(got.People) != got.Participants {
+				t.Errorf("people = %+v, but %d participants", got.People, got.Participants)
+			}
+			got.People = nil
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Presence = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestParseQuality(t *testing.T) {
-	for raw, want := range map[string]Quality{"": DefaultQuality, "presentation": QualityPresentation, "meeting": QualityMeeting, "low": QualityLow} {
-		if got, ok := ParseQuality(raw); !ok || got != want {
-			t.Errorf("ParseQuality(%q) = %q, %v", raw, got, ok)
-		}
-	}
-	for _, raw := range []string{"ultra", "Presentation", " low"} {
-		if _, ok := ParseQuality(raw); ok {
-			t.Errorf("ParseQuality(%q) was accepted", raw)
-		}
-	}
-}
-
 func TestOpenRoom(t *testing.T) {
 	f, c := newFake(t)
-	f.responses["CreateRoom"] = `{"name":"standup","metadata":"{\"locked\":false,\"quality\":\"meeting\"}"}`
+	f.responses["CreateRoom"] = `{"name":"standup","metadata":"{\"locked\":true}"}`
 	f.responses["ListParticipants"] = `{"participants":[{"state":"ACTIVE"},{"state":"ACTIVE"},{"state":"JOINING"},{"state":"DISCONNECTED"}]}`
 
-	room, err := c.OpenRoom(context.Background(), "standup", QualityLow, 12)
+	room, err := c.OpenRoom(context.Background(), "standup", 12)
 	if err != nil {
 		t.Fatalf("OpenRoom: %v", err)
 	}
 	// The room already existed, so LiveKit's answer, not the request, decides.
-	if room != (Room{Quality: QualityMeeting, Participants: 3}) {
+	if room != (Room{Locked: true, Participants: 3}) {
 		t.Errorf("room = %+v", room)
 	}
 	r := f.requests["CreateRoom"]
 	if r["name"] != "standup" || r["maxParticipants"] != float64(12) {
 		t.Errorf("CreateRoom request = %v", r)
 	}
-	if got := parseMetadata(r["metadata"].(string)); got.Quality != QualityLow || got.Locked {
+	if got := parseMetadata(r["metadata"].(string)); got.Locked {
 		t.Errorf("CreateRoom metadata = %v", r["metadata"])
 	}
 	if v := f.claims["CreateRoom"].Video; !v.RoomCreate || v.Room != "standup" {
@@ -287,7 +309,7 @@ func TestRemoveEndAndLock(t *testing.T) {
 		t.Errorf("DeleteRoom request = %v", f.requests["DeleteRoom"])
 	}
 
-	f.responses["ListRooms"] = `{"rooms":[{"name":"standup","metadata":"{\"quality\":\"low\"}"}]}`
+	f.responses["ListRooms"] = `{"rooms":[{"name":"standup","metadata":"{}"}]}`
 	if err := c.SetLocked(ctx, "standup", true); err != nil {
 		t.Fatalf("SetLocked: %v", err)
 	}
@@ -295,15 +317,14 @@ func TestRemoveEndAndLock(t *testing.T) {
 	if r["room"] != "standup" {
 		t.Errorf("UpdateRoomMetadata request = %v", r)
 	}
-	// Locking must not erase the preset stored beside the flag.
-	if m := parseMetadata(r["metadata"].(string)); !m.Locked || m.Quality != QualityLow {
-		t.Errorf("metadata = %v, want locked and low", r["metadata"])
+	if m := parseMetadata(r["metadata"].(string)); !m.Locked {
+		t.Errorf("metadata = %v, want locked", r["metadata"])
 	}
 	if err := c.SetLocked(ctx, "standup", false); err != nil {
 		t.Fatal(err)
 	}
-	if m := parseMetadata(f.requests["UpdateRoomMetadata"]["metadata"].(string)); m.Locked || m.Quality != QualityLow {
-		t.Errorf("metadata = %v, want unlocked and low", f.requests["UpdateRoomMetadata"]["metadata"])
+	if m := parseMetadata(f.requests["UpdateRoomMetadata"]["metadata"].(string)); m.Locked {
+		t.Errorf("metadata = %v, want unlocked", f.requests["UpdateRoomMetadata"]["metadata"])
 	}
 
 	f.responses["ListRooms"] = `{"rooms":[]}`
@@ -406,5 +427,28 @@ func TestUnreachableServer(t *testing.T) {
 	c := New(url, testKey, testSecret)
 	if _, err := c.Presence(context.Background(), "standup"); err == nil {
 		t.Error("expected an error when LiveKit is unreachable")
+	}
+}
+
+func TestReadyAndObserve(t *testing.T) {
+	f, c := newFake(t)
+	var calls []string
+	c.Observe(func(method string, _ time.Duration, err error) {
+		calls = append(calls, fmt.Sprintf("%s %v", method, err == nil))
+	})
+	f.responses["ListRooms"] = `{"rooms":[]}`
+	if err := c.Ready(context.Background()); err != nil {
+		t.Fatalf("Ready: %v", err)
+	}
+	if !f.claims["ListRooms"].Video.RoomList {
+		t.Errorf("grant = %+v", f.claims["ListRooms"].Video)
+	}
+	f.status["ListRooms"] = http.StatusUnauthorized
+	f.responses["ListRooms"] = `{"code":"unauthenticated","msg":"invalid token"}`
+	if err := c.Ready(context.Background()); err == nil {
+		t.Error("Ready accepted refused credentials")
+	}
+	if want := []string{"ListRooms true", "ListRooms false"}; fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Errorf("observed %v, want %v", calls, want)
 	}
 }

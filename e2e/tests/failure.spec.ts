@@ -5,7 +5,7 @@ import { needKey, noMedia, openLobby, randomRoom, useKey } from './helpers';
 
 // Two instances of PlainCall, each with part of the call server out of reach.
 const NO_API = 18081; // the room service is down
-const NO_MEDIA = 18083; // the room service works but browsers cannot reach the media address
+const NO_MEDIA = 18083; // the room service works but browsers cannot reach the media server
 const children: ChildProcess[] = [];
 
 async function start(port: number, env: Record<string, string>): Promise<void> {
@@ -55,8 +55,8 @@ test('with the room service down, guests and hosts are told the server is not re
   await host.context.close();
 });
 
-test('when the media address cannot be reached, a host sees that the call could not be joined', async ({ browser }) => {
+test('when the media server cannot be reached, a host is told so', async ({ browser }) => {
   const host = await lobbyOn(browser, NO_MEDIA, 'Hal', needKey());
-  await expect(host.page.getByRole('heading', { name: 'Could not join the call' })).toBeVisible({ timeout: 60_000 });
+  await expect(host.page.getByRole('heading', { name: 'Could not reach the call server' })).toBeVisible({ timeout: 60_000 });
   await host.context.close();
 });

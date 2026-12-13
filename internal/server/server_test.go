@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mmrzaf/plaincall/internal/config"
 	"github.com/mmrzaf/plaincall/internal/rtc"
@@ -16,7 +19,11 @@ import (
 
 const memberKey = "0123456789abcdef0123"
 
+// testWait is how long a guest's join request waits in tests.
+const testWait = 50 * time.Millisecond
+
 type fakeLiveKit struct {
+	mu          sync.Mutex
 	presence    rtc.Presence
 	presenceErr error
 	actionErr   error
@@ -32,35 +39,120 @@ type fakeLiveKit struct {
 	mutedAll      []string
 	guestsMuted   int
 	locked        []bool
+	sent          []sentData
+	readyErr      error
+	readyCalls    int
+}
+
+type sentData struct {
+	room, topic string
+	data        string
+	to          []string
 }
 
 type openCall struct {
-	room    string
-	quality rtc.Quality
-	max     int
+	room string
+	max  int
 }
 
 type tokenCall struct {
-	room, name string
-	role       rtc.Role
+	room, identity, name string
+	role                 rtc.Role
 }
 
-func (f *fakeLiveKit) JoinToken(room, name string, role rtc.Role) (string, error) {
-	f.tokens = append(f.tokens, tokenCall{room, name, role})
+func (f *fakeLiveKit) JoinToken(room, identity, name string, role rtc.Role) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, tokenCall{room, identity, name, role})
 	return "token-for-" + string(role), nil
 }
 
+// RejoinProof and ReadRejoin use a readable stand-in for the signed proof.
+// The real signature checks are tested in the rtc package.
+func (f *fakeLiveKit) RejoinProof(room, identity string, role rtc.Role) (string, error) {
+	return strings.Join([]string{"rejoin", room, identity, string(role)}, ":"), nil
+}
+
+func (f *fakeLiveKit) ReadRejoin(proof string) (rtc.Rejoin, error) {
+	parts := strings.Split(proof, ":")
+	if len(parts) != 4 || parts[0] != "rejoin" {
+		return rtc.Rejoin{}, rtc.ErrBadRejoin
+	}
+	return rtc.Rejoin{Room: parts[1], Identity: parts[2], Role: rtc.Role(parts[3])}, nil
+}
+
 func (f *fakeLiveKit) Presence(context.Context, string) (rtc.Presence, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.presenceCalls++
 	return f.presence, f.presenceErr
 }
 
-func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, quality rtc.Quality, max int) (rtc.Room, error) {
-	f.opened = append(f.opened, openCall{room, quality, max})
+// setPresence changes what the room looks like, safely while requests run.
+func (f *fakeLiveKit) setPresence(p rtc.Presence) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.presence = p
+}
+
+func (f *fakeLiveKit) People(context.Context, string) ([]rtc.Person, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.presence.People, f.presenceErr
+}
+
+func (f *fakeLiveKit) SendData(_ context.Context, room, topic string, data []byte, to []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, sentData{room, topic, string(data), to})
+	return f.actionErr
+}
+
+// ReadWebhook accepts a body of the form {"kind","room","identity","role"}
+// when the Authorization header is "signed". Real signature checks are tested
+// in the rtc package.
+func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
+	if r.Header.Get("Authorization") != "signed" {
+		return rtc.Event{}, rtc.ErrBadWebhook
+	}
+	var body struct {
+		Kind     rtc.EventKind `json:"kind"`
+		Room     string        `json:"room"`
+		Identity string        `json:"identity"`
+		Role     rtc.Role      `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return rtc.Event{}, err
+	}
+	return rtc.Event{Kind: body.Kind, Room: body.Room, Identity: body.Identity, Role: body.Role}, nil
+}
+
+func (f *fakeLiveKit) tokenCalls() []tokenCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]tokenCall(nil), f.tokens...)
+}
+
+func (f *fakeLiveKit) removedCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removed...)
+}
+
+func (f *fakeLiveKit) sentData() []sentData {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sentData(nil), f.sent...)
+}
+
+func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, max int) (rtc.Room, error) {
+	f.opened = append(f.opened, openCall{room, max})
 	return f.room, f.openErr
 }
 
 func (f *fakeLiveKit) Remove(_ context.Context, room, identity string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.removed = append(f.removed, room+"/"+identity)
 	return f.actionErr
 }
@@ -85,8 +177,16 @@ func (f *fakeLiveKit) SetLocked(_ context.Context, _ string, locked bool) error 
 	return f.actionErr
 }
 
+func (f *fakeLiveKit) Ready(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readyCalls++
+	return f.readyErr
+}
+
 type harness struct {
 	lk      *fakeLiveKit
+	srv     *Server
 	handler http.Handler
 }
 
@@ -102,18 +202,31 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		LiveKitURL:      "wss://rtc.example.com",
 		LiveKitAPIURL:   "http://livekit:7880",
 		MaxParticipants: 20,
+		Brand:           config.DefaultBrand(),
 	}
 	for _, m := range mutate {
 		m(&cfg)
 	}
 	lk := &fakeLiveKit{}
 	assets := fstest.MapFS{
-		"index.html":       {Data: []byte("<html>app</html>")},
+		"index.html":       {Data: sourceIndex(t)},
 		"favicon.svg":      {Data: []byte("<svg/>")},
 		"assets/app-1.js":  {Data: []byte("console.log(1)")},
 		"assets/app-1.css": {Data: []byte("body{}")},
 	}
-	return &harness{lk: lk, handler: New(Options{Config: cfg, LiveKit: lk, Assets: assets}).Handler()}
+	srv := New(Options{Config: cfg, LiveKit: lk, Assets: assets, WaitTimeout: testWait})
+	return &harness{lk: lk, srv: srv, handler: srv.Handler()}
+}
+
+// sourceIndex is the app's real index page, so branding is tested against
+// the markup it edits.
+func sourceIndex(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("../../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func (h *harness) do(method, target, body string, headers ...string) *httptest.ResponseRecorder {
@@ -174,16 +287,13 @@ func TestGuestJoinsWhileHostPresent(t *testing.T) {
 	if got.URL != "wss://rtc.example.com" || got.Token != "token-for-guest" || got.Role != rtc.RoleGuest {
 		t.Errorf("response = %+v", got)
 	}
-	want := tokenCall{room: "standup", name: "Ada Lovelace", role: rtc.RoleGuest}
-	if len(h.lk.tokens) != 1 || h.lk.tokens[0] != want {
-		t.Errorf("tokens = %+v, want %+v", h.lk.tokens, want)
+	tokens := h.lk.tokenCalls()
+	if len(tokens) != 1 || tokens[0].room != "standup" || tokens[0].name != "Ada Lovelace" || tokens[0].role != rtc.RoleGuest {
+		t.Errorf("tokens = %+v", tokens)
 	}
-}
-
-func TestGuestRefusedWhenLocked(t *testing.T) {
-	h := newHarness(t)
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Locked: true}, MemberPresent: true}
-	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusForbidden, "room_locked")
+	if !strings.HasPrefix(tokens[0].identity, "p_") {
+		t.Errorf("identity = %q", tokens[0].identity)
+	}
 }
 
 func TestMemberJoinsAnyRoom(t *testing.T) {
@@ -201,46 +311,23 @@ func TestMemberJoinsAnyRoom(t *testing.T) {
 	}
 }
 
-func TestMemberStartsRoomWithPresetAndLimit(t *testing.T) {
+func TestMemberStartsRoomWithLimit(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 6 })
-	rec := h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`)
+	rec := h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
-	want := openCall{room: "standup", quality: rtc.QualityLow, max: 6}
+	want := openCall{room: "standup", max: 6}
 	if len(h.lk.opened) != 1 || h.lk.opened[0] != want {
 		t.Errorf("opened = %+v, want %+v", h.lk.opened, want)
 	}
-	// The room did not exist, so it was created with the requested preset.
-	h.lk.room = rtc.Room{Quality: rtc.QualityLow}
-	if got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`)); got.Quality != rtc.QualityLow {
-		t.Errorf("quality = %q", got.Quality)
-	}
 }
 
-func TestExistingRoomKeepsItsPreset(t *testing.T) {
+func TestGuestsNeverOpenRooms(t *testing.T) {
 	h := newHarness(t)
-	h.lk.room = rtc.Room{Quality: rtc.QualityMeeting}
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`))
-	if got.Quality != rtc.QualityMeeting {
-		t.Errorf("a second host's request changed the preset: %q", got.Quality)
-	}
-}
-
-func TestDefaultPreset(t *testing.T) {
-	h := newHarness(t)
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`))
-	if got.Quality != rtc.DefaultQuality || h.lk.opened[0].quality != rtc.DefaultQuality {
-		t.Errorf("response %q, opened %+v; want the default preset", got.Quality, h.lk.opened)
-	}
-}
-
-func TestGuestGetsTheRoomsPreset(t *testing.T) {
-	h := newHarness(t)
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Quality: rtc.QualityLow}, MemberPresent: true}
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Ada","quality":"meeting"}`))
-	if got.Quality != rtc.QualityLow {
-		t.Errorf("a guest chose the preset: %q", got.Quality)
+	h.lk.presence = rtc.Presence{MemberPresent: true}
+	if rec := h.post("/api/join", `{"room":"standup","name":"Ada"}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
 	}
 	if len(h.lk.opened) != 0 {
 		t.Error("a guest must not create rooms")
@@ -262,10 +349,8 @@ func TestFullRoom(t *testing.T) {
 	expectError(t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`), http.StatusConflict, "room_full")
 }
 
-func TestFullRoomAnswersLockedAndWaitingFirst(t *testing.T) {
+func TestFullRoomAnswersWaitingFirst(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 2 })
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Participants: 2, Locked: true}, MemberPresent: true}
-	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusForbidden, "room_locked")
 	h.lk.presence = rtc.Presence{Room: rtc.Room{Participants: 2}}
 	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusConflict, "waiting_for_host")
 }
@@ -286,7 +371,7 @@ func TestJoinValidation(t *testing.T) {
 		{"name too long", `{"room":"standup","name":"` + strings.Repeat("a", 41) + `"}`, "invalid_name", 400},
 		{"name with control character", `{"room":"standup","name":"a\u0000b"}`, "invalid_name", 400},
 		{"name with direction override", `{"room":"standup","name":"a\u202eb"}`, "invalid_name", 400},
-		{"unknown preset", `{"room":"standup","name":"Ada","quality":"ultra"}`, "invalid_quality", 400},
+		{"unknown field", `{"room":"standup","name":"Ada","quality":"low"}`, "bad_request", 400},
 		{"unknown field", `{"room":"standup","name":"Ada","admin":true}`, "bad_request", 400},
 		{"not json", `hello`, "bad_request", 400},
 		{"two objects", `{"room":"standup","name":"Ada"}{}`, "bad_request", 400},
@@ -500,7 +585,7 @@ func TestStatic(t *testing.T) {
 
 	for _, path := range []string{"/", "/standup", "/some-room-name", "/standup/", "/index.html", "/assets", "/missing.txt"} {
 		rec := h.do(http.MethodGet, path, "")
-		if rec.Code != http.StatusOK || rec.Body.String() != "<html>app</html>" {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 			t.Errorf("GET %s = %d %q, want the index page", path, rec.Code, rec.Body.String())
 		}
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
@@ -530,7 +615,7 @@ func TestStatic(t *testing.T) {
 	if rec.Code < 300 || rec.Code > 399 || rec.Header().Get("Location") != "/etc/passwd" {
 		t.Errorf("traversal = %d to %q, want a redirect to the cleaned path", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := h.do(http.MethodGet, "/etc/passwd", ""); rec.Body.String() != "<html>app</html>" {
+	if rec := h.do(http.MethodGet, "/etc/passwd", ""); !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 		t.Errorf("/etc/passwd served %q", rec.Body.String())
 	}
 }
@@ -579,9 +664,11 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 	for header, want := range map[string]string{
-		"X-Content-Type-Options": "nosniff",
-		"X-Frame-Options":        "DENY",
-		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options":       "nosniff",
+		"X-Frame-Options":              "DENY",
+		"Referrer-Policy":              "no-referrer",
+		"Cross-Origin-Opener-Policy":   "same-origin",
+		"Cross-Origin-Resource-Policy": "same-origin",
 	} {
 		if got := rec.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)

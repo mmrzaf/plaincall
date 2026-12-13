@@ -4,8 +4,8 @@
 export const CHAT_TOPIC = 'chat';
 export const MAX_CHAT_LENGTH = 500;
 /** How many messages a person can send in `RATE_WINDOW_MS`. */
-export const RATE_LIMIT = 5;
-export const RATE_WINDOW_MS = 5000;
+const RATE_LIMIT = 5;
+const RATE_WINDOW_MS = 5000;
 /** Messages kept on screen. Older ones are dropped. */
 export const MAX_KEPT = 200;
 
@@ -60,10 +60,4 @@ export class SendLimiter {
     this.sent.push(now);
     return true;
   }
-}
-
-/** Adds a message and drops the oldest ones beyond `MAX_KEPT`. */
-export function keep(messages: ChatMessage[], message: ChatMessage): ChatMessage[] {
-  const next = [...messages, message];
-  return next.length > MAX_KEPT ? next.slice(next.length - MAX_KEPT) : next;
 }

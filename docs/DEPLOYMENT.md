@@ -68,6 +68,22 @@ docker compose up -d
 
 Logs record which label joined a room or performed an action, never the secret.
 
+## Branding
+
+PlainCall can carry your name, colour and logo. Every setting is optional and goes in `.env`:
+
+| Variable | What it does |
+| --- | --- |
+| `PLAINCALL_BRAND_NAME` | Name in page titles, the start page and the join page header, up to 40 characters. Default `PlainCall`. |
+| `PLAINCALL_BRAND_NOTICE` | One line of plain text on the start and join pages, up to 300 characters, such as who the calls are for or where to get help. |
+| `PLAINCALL_BRAND_ACCENT` | Accent colour as `#rrggbb`, for buttons, focus rings and highlights. It must reach 3:1 contrast against the dark panels so focus stays visible. Button text turns black or white to stay readable, and accent-coloured text is lightened where it needs to be. |
+| `PLAINCALL_BRAND_LOGO` | Path to a logo (up to 256 KB), shown on the start page and in the join page header. |
+| `PLAINCALL_BRAND_FAVICON` | Path to a favicon (up to 128 KB). |
+
+Images may be PNG, JPEG, GIF, WebP, ICO or SVG. The type is read from the file's content, not its name. SVG files with scripts, event handlers or `foreignObject` are refused. With the Compose file, put the images in `deploy/brand/` next to `compose.yml` (or the directory named by `PLAINCALL_BRAND_DIR`) and refer to them as `/run/brand/logo.svg`. The container reads them as an unprivileged user, so keep them world-readable.
+
+PlainCall checks everything at startup and refuses to start with a clear message when a setting is wrong. Images are read once, so run `docker compose up -d --force-recreate plaincall` after changing them.
+
 ## Logs
 
 ```sh
@@ -76,6 +92,23 @@ docker compose logs -f livekit
 ```
 
 PlainCall writes one JSON line per request and per moderation action. They contain room names, client addresses and the label of the key that was used. They never contain keys, access tokens, display names or media. Room names are part of every page address, so proxy and CDN access logs contain them too.
+
+## Monitoring
+
+`GET /healthz` answers `ok` while the process runs; the container health check uses it. `GET /readyz` answers `ok` only when LiveKit's API answers too, and `503 not ready` otherwise. Use it after a deploy, or in an uptime monitor. It checks LiveKit at most once every five seconds, and logs the reason when it fails.
+
+Set `PLAINCALL_METRICS_ADDR=:9090` in `.env` to serve Prometheus metrics at `http://plaincall:9090/metrics`. The port is not published and Traefik does not route it, but every container on the `internal` and `proxy` networks can reach it, so scrape it from there and do not publish it: the numbers describe how the installation is used. Each scrape also checks LiveKit, at most once every five seconds. They are:
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `plaincall_http_requests_total` | `route`, `status` | Requests answered. `route` is the route pattern, such as `POST /api/join`, never a room name. |
+| `plaincall_http_request_duration_seconds` | `route` | Time to answer. Waiting guests' join requests are held for up to 25 seconds and count in full. |
+| `plaincall_join_tokens_issued_total` | `role` | People let into calls, as `member` or `guest`. |
+| `plaincall_livekit_requests_total` | `method`, `outcome` | Calls to LiveKit's API: `ok`, `not_found` or `error`. |
+| `plaincall_livekit_request_duration_seconds` | `method` | Time LiveKit's API takes to answer. |
+| `plaincall_livekit_up` | | `1` when the last readiness check reached LiveKit, `0` when it did not. |
+
+Rising `401` and `403` counts on `POST /api/join` mean wrong keys or refused guests; `429` means the rate limit; `error` outcomes from LiveKit mean PlainCall cannot manage rooms. LiveKit can export its own metrics too, with `prometheus_port` in `livekit.yaml`.
 
 ## Sizing
 
@@ -108,6 +141,14 @@ docker compose -f compose.yml -f compose.turn.yml up -d
 
 Port `443/udp` must be free on the host. TURN over TLS uses `5349/tcp` because Traefik already holds `443/tcp` on a single-address server. To cover the strictest firewalls, give TURN its own public address or put it behind a layer-4 load balancer and advertise `443/tcp`.
 
+## Webhooks and room creation
+
+`livekit.yaml` makes LiveKit send its webhooks to `http://plaincall:8080/api/livekit/webhook`, signed with the API key in `LIVEKIT_WEBHOOK_API_KEY` (Compose sets it to `LIVEKIT_API_KEY`). PlainCall uses them to admit waiting guests the moment a host arrives and to disconnect anyone a lock or a removal refuses. It also sets `room.auto_create: false`, so only a host can open a room.
+
+If you run LiveKit some other way, keep both settings. Without webhooks, guests are still admitted, up to 25 seconds late, but locks and removals do not hold against tokens issued earlier, and PlainCall logs `no webhooks from LiveKit` a minute after a host joins.
+
+PlainCall keeps what it knows about locks and removals in memory, and LiveKit stays the record. Run one PlainCall for each LiveKit. After a restart, PlainCall reads each room back from LiveKit when someone next joins it; a locked room then admits only the people already in it.
+
 ## Upgrading
 
 ```sh
@@ -116,6 +157,8 @@ docker compose up -d
 ```
 
 Set `PLAINCALL_IMAGE` (for example `ghcr.io/mmrzaf/plaincall:1.0.0`) and `LIVEKIT_VERSION` in `.env` to control when versions change. Active calls are dropped while containers restart.
+
+When upgrading from a release before webhooks, take the new `compose.yml` and `livekit.yaml` from `deploy/` as well. `.env` needs no changes.
 
 Upgrade one component at a time, and check a two-person call after each:
 
@@ -152,6 +195,8 @@ Any reverse proxy that terminates TLS and forwards WebSockets works. Proxy the m
 **The container starts but stays unhealthy.** The health check calls `/plaincall healthcheck`, which asks `/healthz` on `PLAINCALL_ADDR`. Read `docker compose logs plaincall`. PlainCall exits at start if a setting is missing or a key is too short.
 
 **Guests see "Waiting for the host" forever.** A host must be in the room. Hosts join by entering a key on the join screen.
+
+**The log says `no webhooks from LiveKit`.** LiveKit cannot reach PlainCall, or signs with another key. Check the `webhook` section of `livekit.yaml`, that `LIVEKIT_WEBHOOK_API_KEY` equals `LIVEKIT_API_KEY`, and `docker compose logs livekit` for delivery errors.
 
 **The call connects but nobody's video or sound arrives.** Media ports are blocked. Confirm `7881/tcp` and `7882/udp` are open in the server firewall and any cloud security group. When UDP is blocked but `7881/tcp` is open, media falls back to TCP with lower quality. If some networks still fail, enable TURN. Also check that the RTC name is DNS-only and resolves to the server's public address.
 

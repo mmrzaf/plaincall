@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mmrzaf/plaincall/internal/config"
+	"github.com/mmrzaf/plaincall/internal/metrics"
 	"github.com/mmrzaf/plaincall/internal/rtc"
 	"github.com/mmrzaf/plaincall/internal/server"
 	"github.com/mmrzaf/plaincall/web"
@@ -50,16 +51,19 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("load web app: %w", err)
 	}
 
-	handler := server.New(server.Options{
+	livekit := rtc.New(cfg.LiveKitAPIURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret)
+	srv := server.New(server.Options{
 		Config:  cfg,
-		LiveKit: rtc.New(cfg.LiveKitAPIURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret),
+		LiveKit: livekit,
 		Assets:  assets,
 		Logger:  logger,
-	}).Handler()
+		Metrics: metrics.New(),
+	})
+	livekit.Observe(srv.ObserveLiveKit)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           handler,
+		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -68,24 +72,36 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.Maintain(ctx)
 
-	failed := make(chan error, 1)
-	go func() {
-		logger.Info("listening", "addr", cfg.Addr, "version", version, "livekit", cfg.LiveKitURL, "keys", cfg.Keys.Len())
-		failed <- httpServer.ListenAndServe()
-	}()
-
-	select {
-	case err := <-failed:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return httpServer.Shutdown(shutdown)
+	servers := []*http.Server{httpServer}
+	if cfg.MetricsAddr != "" {
+		servers = append(servers, &http.Server{
+			Addr:              cfg.MetricsAddr,
+			Handler:           srv.MetricsHandler(),
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      10 * time.Second,
+		})
 	}
+
+	failed := make(chan error, len(servers))
+	logger.Info("listening", "addr", cfg.Addr, "metrics_addr", cfg.MetricsAddr, "version", version, "livekit", cfg.LiveKitURL, "keys", cfg.Keys.Len())
+	for _, server := range servers {
+		go func() { failed <- server.ListenAndServe() }()
+	}
+
+	// Either server failing to listen, or a signal, stops both.
+	var stopped error
+	select {
+	case stopped = <-failed:
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		stopped = errors.Join(stopped, server.Shutdown(shutdown))
+	}
+	return stopped
 }
 
 // healthcheck probes the running server, for use as a container health check.

@@ -2,7 +2,7 @@
 # Docker; a v* tag also deploys it to production.
 #
 # Ref rules: develop and main need run and docker; v* tags need run,
-# docker and ship.
+# docker and managed deployment.
 #
 # The deployment directory holds a .env with the settings from
 # deploy/.env.example. Each deploy refreshes docker-compose.yml and
@@ -15,8 +15,15 @@ requires:
   - golang:1.27-alpine
   - gcr.io/distroless/static-debian12:nonroot
 
+images:
+  plaincall: {keep: 3}
+
 env:
   DOCKER_BUILDKIT: "1"
+  NODE_IMAGE: node:22-alpine
+  GO_IMAGE: golang:1.27-alpine
+  RUNTIME_IMAGE: gcr.io/distroless/static-debian12:nonroot
+  NPM_REGISTRY: https://mirror.abrha.net/repository/npm/
   GOPROXY: https://mirror.abrha.net/repository/go/,direct
 
 targets:
@@ -32,6 +39,10 @@ steps:
       image="plaincall:$GITMAN_VERSION"
       docker build \
         --pull=false \
+        --build-arg NODE_IMAGE="$NODE_IMAGE" \
+        --build-arg GO_IMAGE="$GO_IMAGE" \
+        --build-arg RUNTIME_IMAGE="$RUNTIME_IMAGE" \
+        --build-arg NPM_REGISTRY="$NPM_REGISTRY" \
         --build-arg GOPROXY="$GOPROXY" \
         --build-arg VERSION="$GITMAN_VERSION" \
         --label "org.opencontainers.image.title=plaincall" \
@@ -46,18 +57,19 @@ steps:
     run: |
       set -eu
       image="plaincall:$GITMAN_VERSION"
-      test "$(docker run --rm "$image" version)" = "$GITMAN_VERSION"
+      test "$(docker run --rm --pull never "$image" version)" = "$GITMAN_VERSION"
       revision="$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
       test "$revision" = "$GITMAN_COMMIT"
 
   - name: deploy
+    type: deploy
     when: production
     run: |
       set -eu
       image="plaincall:$GITMAN_VERSION"
       compose="$(cat deploy/compose.yml)"
       livekit="$(cat deploy/livekit.yaml)"
-      docker run --rm \
+      docker run --rm --pull never \
         --network host \
         --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
         --mount type=bind,src=/srv,dst=/srv \
@@ -83,5 +95,5 @@ steps:
             --project-directory "$DEPLOY_DIR" \
             --env-file "$DEPLOY_DIR/.env" \
             -f "$DEPLOY_DIR/docker-compose.yml" \
-            up -d --remove-orphans
+            up -d --no-build --pull never --remove-orphans
         '

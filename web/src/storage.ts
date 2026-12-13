@@ -1,7 +1,8 @@
 // Settings kept in this browser. Storage can be unavailable (private modes,
 // blocked cookies), so every access tolerates failure.
 
-import { DEFAULT_QUALITY, isQuality, type Quality } from './quality';
+import { isDataSaver, isShareMode, type DataSaver, type ShareMode } from './media';
+import { parseRecent, withRoom, withoutRoom, type RecentRoom } from './recent';
 
 const PREFIX = 'plaincall.';
 
@@ -37,11 +38,17 @@ export const storage = {
   getName: (): string => read('name') ?? '',
   setName: (name: string): void => write('name', name),
 
-  getQuality: (): Quality => {
-    const stored = read('quality');
-    return isQuality(stored) ? stored : DEFAULT_QUALITY;
+  getShareMode: (): ShareMode => {
+    const stored = read('share');
+    return isShareMode(stored) ? stored : 'text';
   },
-  setQuality: (quality: Quality): void => write('quality', quality),
+  setShareMode: (mode: ShareMode): void => write('share', mode),
+
+  getDataSaver: (): DataSaver => {
+    const stored = read('saver');
+    return isDataSaver(stored) ? stored : 'off';
+  },
+  setDataSaver: (level: DataSaver): void => write('saver', level),
 
   getKey: (): string => read('key') ?? '',
   setKey: (key: string): void => write('key', key),
@@ -75,4 +82,9 @@ export const storage = {
     }
   },
   setPreferences: (preferences: Preferences): void => write('preferences', JSON.stringify(preferences)),
+
+  /** Rooms this browser joined lately, newest first. They never leave the browser. */
+  getRecentRooms: (): RecentRoom[] => parseRecent(read('recent')),
+  addRecentRoom: (room: string): void => write('recent', JSON.stringify(withRoom(parseRecent(read('recent')), room, Date.now()))),
+  forgetRecentRoom: (room: string): void => write('recent', JSON.stringify(withoutRoom(parseRecent(read('recent')), room))),
 };
