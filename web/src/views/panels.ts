@@ -52,7 +52,7 @@ export interface PeopleActions {
 export class PeoplePanel {
   readonly panel: Panel;
   private readonly list = h('ul', { class: 'people' });
-  private readonly knockList = h('ul', { class: 'people knocks', 'aria-label': 'Asking to join' });
+  private readonly knockList = h('ul', { class: 'people', 'aria-label': 'Asking to join' });
   private readonly knockSection = h(
     'section',
     { class: 'knock-section', hidden: true },
@@ -158,7 +158,7 @@ export class PeoplePanel {
 class PersonRow {
   readonly el: HTMLElement;
   private readonly avatar = h('span', { class: 'avatar small', 'aria-hidden': 'true' });
-  private readonly name = h('span', { class: 'person-label' });
+  private readonly name = h('span');
   private readonly host = h('span', { class: 'chip', hidden: true }, 'Host');
   private readonly handMark = h('span', { class: 'hand-mark', title: 'Hand raised', hidden: true }, icon('hand', 16));
   private readonly mutedMark = h('span', { class: 'muted-mic', title: 'Muted', hidden: true }, icon('micOff', 16));
@@ -321,7 +321,7 @@ function check(input: HTMLInputElement, label: string, hint: string): HTMLElemen
 export class ChatPanel {
   readonly panel: Panel;
   private readonly list = h('ul', { class: 'chat-list', role: 'log', 'aria-live': 'polite', 'aria-label': 'Messages' });
-  private readonly empty = h('p', { class: 'muted small chat-empty' }, 'No messages yet. Messages are visible only while you are in the call.');
+  private readonly empty = h('p', { class: 'muted small' }, 'No messages yet. Messages are visible only while you are in the call.');
   private readonly input = h('textarea', {
     class: 'input chat-input',
     rows: 2,

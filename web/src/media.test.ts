@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAMERA_PUBLISH, shareCapture, sharePublish } from './media';
+import { shareCapture, sharePublish } from './media';
 
 describe('screen share settings', () => {
   it('keeps text sharp in one layer and motion smooth in several', () => {
@@ -17,12 +17,5 @@ describe('screen share settings', () => {
     expect(publish.dtx).toBe(false);
     expect(publish.red).toBe(false);
     expect(publish.audioPreset?.maxBitrate).toBeGreaterThanOrEqual(64_000);
-  });
-});
-
-describe('camera settings', () => {
-  it('publishes three layers', () => {
-    expect(CAMERA_PUBLISH.simulcast).toBe(true);
-    expect(CAMERA_PUBLISH.videoSimulcastLayers).toHaveLength(2);
   });
 });

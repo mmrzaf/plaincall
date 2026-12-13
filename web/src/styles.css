@@ -10,7 +10,7 @@
   --muted: #a9a297;
   --accent: #2563eb;
   --accent-fg: #ffffff;
-  /* The accent lightened to read as text on the page (internal/config/brand.go). */
+  /* The accent lightened to read as text on panels (internal/config/brand.go). */
   --accent-text: #4a7eee;
   --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
   /* Red fills carry white text at 4.5:1; red text uses the lighter shade. */

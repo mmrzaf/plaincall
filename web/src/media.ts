@@ -83,7 +83,7 @@ export function sharePublish(mode: ShareMode): TrackPublishOptions {
 }
 
 /** Degradation preference for a share mode: text keeps its pixels, motion keeps its frames. */
-export function shareDegradation(mode: ShareMode): RTCDegradationPreference {
+function shareDegradation(mode: ShareMode): RTCDegradationPreference {
   return mode === 'text' ? 'maintain-resolution' : 'maintain-framerate';
 }
 
