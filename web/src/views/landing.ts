@@ -21,7 +21,7 @@ export function showLanding(root: HTMLElement, error?: string): void {
     autocomplete: 'off',
     autocapitalize: 'none',
     spellcheck: false,
-    placeholder: 'Room name, like standup',
+    placeholder: 'e.g. standup',
     'aria-label': 'Room name',
   });
   const status = h('p', { class: 'notice error', role: 'status', 'aria-live': 'polite' }, error ?? '');
