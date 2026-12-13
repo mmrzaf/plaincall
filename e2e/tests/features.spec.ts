@@ -238,7 +238,7 @@ test('copy link puts the room address on the clipboard', async ({ browser }) => 
   const room = randomRoom();
   const { context, page } = await newUser(browser, { preferences: noMedia });
   await joinCall(page, room, 'Hal', { key });
-  await page.getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Copy link' }).click();
   await expect(page.locator('.toast')).toContainText('Link copied');
   const origin = new URL(page.url()).origin;
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/${room}`);
@@ -301,4 +301,35 @@ test('keyboard shortcuts work the call, and typing in chat is left alone', async
   await expect(page.getByRole('button', { name: 'Unmute' })).toHaveAttribute('aria-keyshortcuts', 'M');
 
   await host.context.close();
+});
+
+test('alone you see the link to share; one to one your own tile moves to a corner you can drag', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser);
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  const waiting = host.page.getByRole('region', { name: 'Waiting for others' });
+  await expect(waiting).toBeVisible();
+  await expect(waiting).toContainText(room);
+
+  const guest = await newUser(browser);
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await expect(waiting).toBeHidden();
+  const self = tile(host.page, 'Hal (you)');
+  await expect(self).toHaveClass(/self-view/);
+  await expect(self).toHaveAttribute('data-corner', 'bottom-right');
+
+  // Drag it to the top left.
+  const box = (await self.boundingBox())!;
+  await host.page.mouse.move(box.x + 20, box.y + 20);
+  await host.page.mouse.down();
+  await host.page.mouse.move(40, 80, { steps: 8 });
+  await host.page.mouse.up();
+  await expect(self).toHaveAttribute('data-corner', 'top-left');
+
+  // A third person turns it back into a grid.
+  const third = await newUser(browser);
+  await joinCall(third.page, room, 'Ivy', { count: 3 });
+  await expect(self).not.toHaveClass(/self-view/);
+
+  for (const u of [host, guest, third]) await u.context.close();
 });

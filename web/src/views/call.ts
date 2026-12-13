@@ -137,10 +137,20 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   // ---- Elements -----------------------------------------------------------
 
   let pinned: string | undefined;
-  const stage = new Stage((identity) => {
-    pinned = pinned === identity ? undefined : identity;
-    schedule();
-  });
+  const stage = new Stage(
+    (identity) => {
+      pinned = pinned === identity ? undefined : identity;
+      schedule();
+    },
+    h(
+      'section',
+      { 'aria-label': 'Waiting for others' },
+      h('h2', null, 'Waiting for others to join'),
+      h('p', { class: 'muted' }, 'Share this link with the people you want to talk to.'),
+      h('p', { class: 'room-link' }, roomUrl(init.room)),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => void copyLink() }, icon('copy', 16), 'Copy link'),
+    ),
+  );
   const audioSink = h('div', { hidden: true });
   // Tells screen reader users who comes and goes, which they cannot see.
   const announcer = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });

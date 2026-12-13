@@ -626,6 +626,7 @@ video {
 }
 
 .stage {
+  position: relative;
   display: flex;
   flex: 1;
   gap: var(--gap);
@@ -680,6 +681,85 @@ video {
 
 .participant-tile.speaking {
   box-shadow: 0 0 0 3px var(--success);
+}
+
+/* Alone or one to one: your own tile is small, in a corner, and can be dragged to another. */
+.participant-tile.self-view {
+  position: absolute;
+  z-index: 2;
+  width: clamp(140px, 22%, 280px);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  touch-action: none;
+  transition: top 180ms ease, right 180ms ease, bottom 180ms ease, left 180ms ease;
+}
+
+.participant-tile.self-view.dragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+.self-view[data-corner^='top'] {
+  top: 12px;
+}
+
+.self-view[data-corner^='bottom'] {
+  bottom: 12px;
+}
+
+.self-view[data-corner$='left'] {
+  left: 12px;
+}
+
+.self-view[data-corner$='right'] {
+  right: 12px;
+}
+
+@media (orientation: portrait) {
+  .participant-tile.self-view {
+    width: clamp(96px, 30%, 180px);
+    aspect-ratio: 3 / 4;
+  }
+}
+
+/* Alone in the call: the stage says so and offers the link. */
+.waiting-others {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.waiting-others h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.waiting-others .room-link {
+  max-width: min(90vw, 480px);
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+}
+
+.stage.alone .grid {
+  flex: 0 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .participant-tile.self-view {
+    transition: none;
+  }
 }
 
 .screen-tile {

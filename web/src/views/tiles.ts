@@ -41,11 +41,51 @@ export class Stage {
   private readonly pinnedTiles = new Map<string, Tile>();
   private readonly observer: ResizeObserver;
   private tileCount = 1;
+  /** Where your own small tile sits when it is in a corner. */
+  private corner: Corner = 'bottom-right';
 
-  constructor(private readonly onPin: (identity: string) => void = () => {}) {
-    this.el = h('main', { class: 'stage' }, this.screens, this.grid);
+  /**
+   * @param waiting What to show while nobody else is in the call.
+   */
+  constructor(
+    private readonly onPin: (identity: string) => void = () => {},
+    private readonly waiting: HTMLElement = h('div'),
+  ) {
+    this.waiting.classList.add('waiting-others');
+    this.el = h('main', { class: 'stage' }, this.screens, this.grid, this.waiting);
     this.observer = new ResizeObserver(() => this.fit());
     this.observer.observe(this.grid);
+    this.el.addEventListener('pointerdown', (event) => this.dragSelf(event));
+  }
+
+  /** Lets your own corner tile be dragged out of the way; it settles in the nearest corner. */
+  private dragSelf(event: PointerEvent): void {
+    const tile = event.target instanceof Element ? event.target.closest<HTMLElement>('.self-view') : null;
+    if (!tile || (event.target instanceof Element && event.target.closest('button')) || event.button !== 0) return;
+    event.preventDefault();
+    tile.setPointerCapture(event.pointerId);
+    tile.classList.add('dragging');
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const move = (e: PointerEvent): void => {
+      tile.style.translate = `${e.clientX - startX}px ${e.clientY - startY}px`;
+    };
+    const drop = (): void => {
+      tile.removeEventListener('pointermove', move);
+      tile.removeEventListener('pointerup', drop);
+      tile.removeEventListener('pointercancel', drop);
+      tile.classList.remove('dragging');
+      const stage = this.el.getBoundingClientRect();
+      const box = tile.getBoundingClientRect();
+      const right = box.left + box.width / 2 > stage.left + stage.width / 2;
+      const bottom = box.top + box.height / 2 > stage.top + stage.height / 2;
+      this.corner = `${bottom ? 'bottom' : 'top'}-${right ? 'right' : 'left'}`;
+      tile.dataset['corner'] = this.corner;
+      tile.style.translate = '';
+    };
+    tile.addEventListener('pointermove', move);
+    tile.addEventListener('pointerup', drop);
+    tile.addEventListener('pointercancel', drop);
   }
 
   destroy(): void {
@@ -94,7 +134,18 @@ export class Stage {
 
     this.el.classList.toggle('sharing', large.length > 0);
     this.screens.dataset['count'] = String(large.length);
-    this.tileCount = participants.length;
+
+    // Alone, or with one other person and nothing shared, your own tile moves
+    // to a corner: the other person fills the stage, or the stage says who
+    // to invite.
+    const others = participants.length - 1;
+    const cornered = large.length === 0 && others <= 1;
+    const self = cameraTiles[0] as Tile;
+    self.el.classList.toggle('self-view', cornered);
+    self.el.dataset['corner'] = this.corner;
+    this.el.classList.toggle('alone', cornered && others === 0);
+    this.waiting.hidden = !(cornered && others === 0);
+    this.tileCount = cornered ? 1 : participants.length;
     this.fit();
   }
 
@@ -150,6 +201,8 @@ export class Stage {
     });
   }
 }
+
+type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 function createTile(identity: string, className: string, onPin?: (identity: string) => void, pinned = false): Tile {
   const video = h('video', { autoplay: true, playsInline: true, muted: true });
