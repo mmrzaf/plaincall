@@ -50,12 +50,20 @@ import { brand } from '../brand';
 import { roomUrl } from '../rooms';
 import { HAND_TOPIC, Hands, decodeHand, encodeHand, type HandMessage } from '../hands';
 import { SHORTCUTS, keysFor, shortcutFor } from '../shortcuts';
+import { summarize, type Counters, type SentTrack, type StatEntry } from '../stats';
 import { watchMutedSpeech } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
 import { CHAT_TOPIC, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
 import { ChatPanel, PeoplePanel, SettingsPanel, type Panel } from './panels';
 import { showMessage } from './message';
 import { Stage, displayName } from './tiles';
+
+const SOURCE_LABELS: Partial<Record<Track.Source, string>> = {
+  [Track.Source.Camera]: 'Camera',
+  [Track.Source.Microphone]: 'Microphone',
+  [Track.Source.ScreenShare]: 'Screen',
+  [Track.Source.ScreenShareAudio]: 'Screen audio',
+};
 
 /** Everything the call needs from the lobby. */
 export interface CallInit {
@@ -335,7 +343,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       if (!open && panel.open && panel.el.contains(document.activeElement)) panelButtons[name].focus();
       panel.open = open;
     }
-    if (settings.panel.open) void settings.refresh(room);
+    if (settings.panel.open) {
+      void settings.refresh(room);
+      startStats();
+    }
     if (chat.panel.open) {
       unread = 0;
       chat.focus();
@@ -812,6 +823,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     ended = true;
     rejoining = false;
     stopMutedWatch();
+    window.clearTimeout(statsTimer);
     cancelAnimationFrame(frame);
     window.clearTimeout(toastTimer);
     window.removeEventListener('online', wakeRejoin);
@@ -819,6 +831,40 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     releaseWakeLock();
     document.title = brand().name;
     showMessage(root, { ...ending, action: { label: 'Rejoin', onClick: () => window.location.reload() }, home: true });
+  }
+
+  // ---- Connection details -------------------------------------------------
+
+  // Measured every two seconds, and only while Settings is open.
+  let statsTimer = 0;
+  const statsCounters: Counters = new Map();
+
+  function startStats(): void {
+    window.clearTimeout(statsTimer);
+    statsCounters.clear();
+    settings.showConnection(undefined);
+    void measure();
+  }
+
+  async function measure(): Promise<void> {
+    if (ended || !settings.panel.open) return;
+    const entries = async (track: Track | undefined): Promise<StatEntry[]> => {
+      const report = await track?.getRTCStatsReport().catch(() => undefined);
+      return report ? ([...report.values()] as StatEntry[]) : [];
+    };
+    const sent: SentTrack[] = await Promise.all(
+      [...local.trackPublications.values()]
+        .filter((publication) => publication.track && !publication.isMuted)
+        .map(async (publication) => ({ label: SOURCE_LABELS[publication.source] ?? 'Media', entries: await entries(publication.track) })),
+    );
+    const received = await Promise.all(
+      [...room.remoteParticipants.values()].flatMap((participant) =>
+        [...participant.trackPublications.values()].filter((p) => p.isSubscribed).map((p) => entries(p.track)),
+      ),
+    );
+    if (ended || !settings.panel.open) return;
+    settings.showConnection(summarize(sent, received, statsCounters));
+    statsTimer = window.setTimeout(() => void measure(), 2000);
   }
 
   // ---- Rejoining ----------------------------------------------------------

@@ -357,3 +357,18 @@ test('the lobby plays a test sound on the speaker', async ({ browser }) => {
   await expect(user.page.getByText('Playing a chime.')).toBeVisible();
   await user.context.close();
 });
+
+test('Settings shows how the connection carries media', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser);
+  const guest = await newUser(browser);
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await openSettings(host.page);
+  const details = host.page.getByRole('region', { name: 'Connection' });
+  await expect(details).toContainText('Direct, UDP');
+  await expect(details).toContainText(/Round trip\s*\d+ ms/);
+  await expect(details).toContainText(/Sending camera\s*\d+×\d+, \d+ fps, VP8, [\d.]+ (k|M)bps/);
+  await expect(details).toContainText(/Receiving\s*\d+ streams?, [\d.]+ (k|M)bps/);
+  for (const u of [host, guest]) await u.context.close();
+});

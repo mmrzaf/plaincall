@@ -8,6 +8,7 @@ import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
 import { supportsAudioOutputSelection } from '../devices';
 import { DATA_SAVER_LEVELS, isDataSaver, type DataSaver } from '../media';
 import type { Hands } from '../hands';
+import { formatRate, type ConnectionSummary } from '../stats';
 
 /** A side panel with a title and a close button. */
 export class Panel {
@@ -238,6 +239,7 @@ export class SettingsPanel {
     ...DATA_SAVER_LEVELS.map((level) => h('option', { value: level.id }, level.label)),
   );
   private readonly saverHint = h('p', { class: 'muted small field-hint' });
+  private readonly connection = h('dl', { class: 'stats' });
 
   constructor(actions: SettingsActions, mirror: boolean, saver: DataSaver, onClose: () => void) {
     this.panel = new Panel('Settings', onClose);
@@ -266,7 +268,33 @@ export class SettingsPanel {
       check(this.mirror, 'Mirror my camera', 'Only changes how you see yourself.'),
       field('Data saver', this.saver),
       this.saverHint,
+      h('section', { class: 'stats-section', 'aria-label': 'Connection' }, h('h3', null, 'Connection'), this.connection),
     ]);
+    this.showConnection(undefined);
+  }
+
+  /** Shows how this browser's media travels; undefined while it is measured. */
+  showConnection(summary: ConnectionSummary | undefined): void {
+    const rows: [string, string][] = [];
+    if (!summary) {
+      rows.push(['Status', 'Measuring…']);
+    } else {
+      rows.push(['Route', summary.route ?? 'Not connected']);
+      if (summary.roundTripMs !== undefined) rows.push(['Round trip', `${summary.roundTripMs} ms`]);
+      for (const line of summary.sent) {
+        const limit = line.limitedBy === 'bandwidth' ? ', held back by bandwidth' : line.limitedBy === 'cpu' ? ', held back by this device' : '';
+        rows.push([`Sending ${line.label.toLowerCase()}`, `${[line.detail, formatRate(line.kbps)].filter(Boolean).join(', ')}${limit}`]);
+      }
+      const { streams, kbps, lossPercent } = summary.received;
+      rows.push([
+        'Receiving',
+        streams === 0
+          ? 'Nothing yet'
+          : `${streams} ${streams === 1 ? 'stream' : 'streams'}, ${formatRate(kbps)}` +
+            (lossPercent === undefined ? '' : lossPercent === 0 ? ', no loss' : `, ${lossPercent.toFixed(lossPercent < 1 ? 1 : 0)}% lost`),
+      ]);
+    }
+    this.connection.replaceChildren(...rows.flatMap(([term, value]) => [h('dt', null, term), h('dd', null, value)]));
   }
 
   private showSaverHint(): void {

@@ -1368,3 +1368,33 @@ kbd {
 .recent-list a:focus-visible {
   background: var(--panel-2);
 }
+
+/* ---- Connection details in Settings ---------------------------------------- */
+
+.stats-section {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.stats-section h3 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.stats dt {
+  color: var(--muted);
+}
+
+.stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
