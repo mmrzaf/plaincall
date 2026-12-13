@@ -21,18 +21,6 @@ const (
 	testSecret = "test-secret-that-is-long-enough-1234"
 )
 
-func parseToken(t *testing.T, raw string) accessClaims {
-	t.Helper()
-	var claims accessClaims
-	_, err := jwt.ParseWithClaims(raw, &claims, func(*jwt.Token) (any, error) {
-		return []byte(testSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(testKey), jwt.WithExpirationRequired())
-	if err != nil {
-		t.Fatalf("token does not verify: %v", err)
-	}
-	return claims
-}
-
 func TestJoinToken(t *testing.T) {
 	c := New("http://unused", testKey, testSecret)
 	fixed := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)

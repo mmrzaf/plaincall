@@ -103,14 +103,6 @@ func (h *Hub) room(name string) *room {
 	return r
 }
 
-// Known reports whether the hub has the room's lock flag.
-func (h *Hub) Known(name string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	r := h.rooms[name]
-	return r != nil && r.known
-}
-
 // Load records the room's state as read from LiveKit. While the room is
 // locked, only the people in present may stay. It does nothing when the hub
 // already knows the room, because its own record is newer.

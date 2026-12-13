@@ -6,7 +6,6 @@ package metrics
 import (
 	"fmt"
 	"io"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,9 +194,6 @@ func withLabel(key, name, value string) string {
 }
 
 func number(v float64) string {
-	if math.IsInf(v, 1) {
-		return "+Inf"
-	}
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
