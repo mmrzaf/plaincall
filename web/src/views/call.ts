@@ -911,6 +911,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   try {
     await room.connect(grant.url, grant.token);
+    storage.addRecentRoom(init.room);
   } catch (error) {
     init.audio?.stop();
     init.video?.stop();

@@ -11,6 +11,7 @@ import {
 import { field, h, setText } from '../dom';
 import { icon, setIcon } from '../icons';
 import { brand } from '../brand';
+import { chimeWav } from '../chime';
 import { storage, type DeviceChoices } from '../storage';
 import type { CallInit } from './call';
 
@@ -79,7 +80,19 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   const micSelect = h('select', { class: 'input', 'aria-label': 'Microphone' });
   const cameraSelect = h('select', { class: 'input', 'aria-label': 'Camera' });
   const speakerSelect = h('select', { class: 'input', 'aria-label': 'Speaker' });
-  const speakerRow = supportsAudioOutputSelection() ? field('Speaker', speakerSelect) : null;
+  const speakerTest = h(
+    'button',
+    { class: 'btn compact', type: 'button', 'aria-label': 'Test speaker', onclick: () => void playChime() },
+    icon('volume', 16),
+    'Test',
+  );
+  // Where the browser cannot pick a speaker, the test still checks the default one.
+  const speakerRow = h(
+    'div',
+    { class: 'field' },
+    h('span', { class: 'label' }, 'Speaker'),
+    h('div', { class: 'input-row' }, supportsAudioOutputSelection() ? speakerSelect : null, speakerTest),
+  );
 
   const notice = h('p', { class: 'notice', role: 'status', 'aria-live': 'polite' });
   const joinButton = h('button', { class: 'btn primary wide', type: 'submit' }, 'Join call');
@@ -246,6 +259,21 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     choices.audiooutput = speakerSelect.value;
     storage.setDevices(choices);
   });
+
+  /** Plays a short chime on the chosen speaker, so people can hear it works. */
+  async function playChime(): Promise<void> {
+    const url = URL.createObjectURL(chimeWav());
+    const audio = new Audio(url);
+    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    try {
+      if (choices.audiooutput && 'setSinkId' in audio) await audio.setSinkId(choices.audiooutput);
+      await audio.play();
+      setText(notice, 'Playing a chime. If you heard nothing, pick another speaker or turn the volume up.');
+    } catch {
+      URL.revokeObjectURL(url);
+      setText(notice, 'The test sound could not play on this speaker.');
+    }
+  }
 
   // ---- Host key -----------------------------------------------------------
 

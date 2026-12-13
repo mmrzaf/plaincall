@@ -333,3 +333,27 @@ test('alone you see the link to share; one to one your own tile moves to a corne
 
   for (const u of [host, guest, third]) await u.context.close();
 });
+
+test('the start page lists rooms this browser joined, and forgets one on request', async ({ browser }) => {
+  const room = randomRoom();
+  const user = await newUser(browser, { preferences: noMedia });
+  await joinCall(user.page, room, 'Hal', { key: needKey() });
+  await user.page.getByRole('button', { name: 'Leave' }).click();
+  await user.page.goto('/');
+  const recent = user.page.getByRole('navigation', { name: 'Recent rooms' });
+  await expect(recent.getByRole('link', { name: room })).toHaveAttribute('href', `/${room}`);
+  await recent.getByRole('button', { name: `Forget ${room}` }).click();
+  await expect(recent).toHaveCount(0);
+  await user.page.reload();
+  await expect(user.page.getByRole('navigation', { name: 'Recent rooms' })).toHaveCount(0);
+  await user.context.close();
+});
+
+test('the lobby plays a test sound on the speaker', async ({ browser }) => {
+  const user = await newUser(browser, { preferences: noMedia });
+  await openLobby(user.page, randomRoom(), 'Hal');
+  await user.page.getByText('Camera and microphone').click();
+  await user.page.getByRole('button', { name: 'Test speaker' }).click();
+  await expect(user.page.getByText('Playing a chime.')).toBeVisible();
+  await user.context.close();
+});

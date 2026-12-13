@@ -1309,3 +1309,62 @@ kbd {
   font-size: 0.85rem;
   text-align: center;
 }
+
+/* A control with a small button beside it, such as the speaker and its test. */
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Recent rooms on the start page ---------------------------------------- */
+
+.recent {
+  margin-top: 20px;
+  text-align: left;
+}
+
+.recent h2 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recent-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.recent-list a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-list a:hover,
+.recent-list a:focus-visible {
+  background: var(--panel-2);
+}

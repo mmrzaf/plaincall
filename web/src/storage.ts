@@ -2,6 +2,7 @@
 // blocked cookies), so every access tolerates failure.
 
 import { isDataSaver, isShareMode, type DataSaver, type ShareMode } from './media';
+import { parseRecent, withRoom, withoutRoom, type RecentRoom } from './recent';
 
 const PREFIX = 'plaincall.';
 
@@ -81,4 +82,9 @@ export const storage = {
     }
   },
   setPreferences: (preferences: Preferences): void => write('preferences', JSON.stringify(preferences)),
+
+  /** Rooms this browser joined lately, newest first. They never leave the browser. */
+  getRecentRooms: (): RecentRoom[] => parseRecent(read('recent')),
+  addRecentRoom: (room: string): void => write('recent', JSON.stringify(withRoom(parseRecent(read('recent')), room, Date.now()))),
+  forgetRecentRoom: (room: string): void => write('recent', JSON.stringify(withoutRoom(parseRecent(read('recent')), room))),
 };

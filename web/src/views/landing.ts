@@ -2,6 +2,7 @@ import { brand } from '../brand';
 import { h, setText } from '../dom';
 import { icon } from '../icons';
 import { normalizeRoom, randomRoomName } from '../rooms';
+import { storage } from '../storage';
 
 /** The installation's logo, or PlainCall's camera mark. */
 function brandMark(): HTMLElement {
@@ -64,8 +65,48 @@ export function showLanding(root: HTMLElement, error?: string): void {
         status,
         h('div', { class: 'or' }, h('span', null, 'or')),
         random,
+        recentRooms(random),
       ),
     ),
   );
   input.focus();
+}
+
+/** Rooms this browser joined lately, each with a way to forget it. */
+function recentRooms(fallback: HTMLElement): HTMLElement | null {
+  const rooms = storage.getRecentRooms();
+  if (rooms.length === 0) return null;
+  const list = h('ul', { class: 'recent-list' });
+  const section = h('nav', { class: 'recent', 'aria-label': 'Recent rooms' }, h('h2', null, 'Recent rooms'), list);
+  for (const { room } of rooms) {
+    const item = h(
+      'li',
+      null,
+      h('a', { href: `/${room}` }, room),
+      h(
+        'button',
+        {
+          class: 'icon-btn',
+          type: 'button',
+          'aria-label': `Forget ${room}`,
+          title: 'Forget this room',
+          onclick: () => {
+            storage.forgetRecentRoom(room);
+            // Keep focus nearby: on a neighbouring room, or past the emptied list.
+            const next = item.nextElementSibling ?? item.previousElementSibling;
+            item.remove();
+            if (next) {
+              next.querySelector('a')?.focus();
+            } else {
+              section.remove();
+              fallback.focus();
+            }
+          },
+        },
+        icon('x', 16),
+      ),
+    );
+    list.append(item);
+  }
+  return section;
 }
