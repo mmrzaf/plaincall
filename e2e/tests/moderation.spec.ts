@@ -62,8 +62,10 @@ test('keyboard focus in the People panel survives other people coming, going and
   const late = await newUser(browser, { preferences: noMedia });
   await joinCall(late.page, room, 'Lea', { count: 3 });
   await expect(host.page.getByRole('button', { name: 'Remove Lea' })).toBeVisible();
+  await expect(host.page.locator('.visually-hidden[role="status"]')).toHaveText('Lea joined');
   await late.page.getByRole('button', { name: 'Leave' }).click();
   await expect(host.page.getByRole('button', { name: 'Remove Lea' })).toHaveCount(0);
+  await expect(host.page.locator('.visually-hidden[role="status"]')).toHaveText('Lea left');
   await late.context.close();
   await expect(remove).toBeFocused();
 

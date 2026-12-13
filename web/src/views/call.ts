@@ -140,6 +140,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     schedule();
   });
   const audioSink = h('div', { hidden: true });
+  // Tells screen reader users who comes and goes, which they cannot see.
+  const announcer = h('div', { class: 'visually-hidden', role: 'status', 'aria-live': 'polite' });
   const connectionBanner = h('div', { class: 'banner', role: 'status' }, 'Connecting…');
   const audioBanner = h(
     'button',
@@ -224,6 +226,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       toastEl,
       h('footer', { class: 'controls' }, micButton, cameraButton, shareButton, chatButton, peopleButton, settingsButton, leaveButton),
       audioSink,
+      announcer,
     ),
   );
   document.title = `${init.room} · ${brand().name}`;
@@ -667,8 +670,14 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   const redraw = (): void => schedule();
   room
-    .on(RoomEvent.ParticipantConnected, redraw)
-    .on(RoomEvent.ParticipantDisconnected, redraw)
+    .on(RoomEvent.ParticipantConnected, (participant: Participant) => {
+      announce(`${displayName(participant)} joined`);
+      schedule();
+    })
+    .on(RoomEvent.ParticipantDisconnected, (participant: Participant) => {
+      announce(`${displayName(participant)} left`);
+      schedule();
+    })
     .on(RoomEvent.ParticipantNameChanged, redraw)
     .on(RoomEvent.ParticipantAttributesChanged, redraw)
     .on(RoomEvent.TrackPublished, (publication: RemoteTrackPublication) => {
@@ -727,6 +736,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       if (!leaving && shouldRejoin(reason)) void rejoin(reason);
       else finish(describeEnd(reason));
     });
+
+  function announce(text: string): void {
+    // A new node each time, so a repeated message is read again.
+    announcer.replaceChildren(h('p', null, text));
+  }
 
   function showConnection(text: string, trouble: boolean): void {
     setText(connectionBanner, text);
