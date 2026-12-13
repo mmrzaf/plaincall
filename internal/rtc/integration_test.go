@@ -32,6 +32,12 @@ func liveClient(t *testing.T) (*Client, string) {
 
 func TestLiveKitAcceptsJoinTokens(t *testing.T) {
 	c, base := liveClient(t)
+	// LiveKit runs without auto_create, so a host opens the room first.
+	ctx := context.Background()
+	if _, err := c.OpenRoom(ctx, "integration-room", 6); err != nil {
+		t.Fatalf("OpenRoom: %v", err)
+	}
+	t.Cleanup(func() { _ = c.End(ctx, "integration-room") })
 	for _, role := range []Role{RoleGuest, RoleMember} {
 		identity, err := NewIdentity()
 		if err != nil {

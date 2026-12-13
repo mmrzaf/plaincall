@@ -19,24 +19,15 @@ lan_address() {
   ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}'
 }
 
-# start_livekit DIR: writes the config into DIR, starts LiveKit in the
-# background with its log in DIR/livekit.log, and sets LIVEKIT_PID for the
-# caller to stop it.
-start_livekit() {
-  local dir="$1"
+# write_livekit_config FILE: writes a LiveKit config like the deployed one,
+# for this machine. CI runs LiveKit's container with it.
+write_livekit_config() {
   local node_ip="${LIVEKIT_NODE_IP:-$(lan_address)}"
   if [ -z "$node_ip" ]; then
     echo "Could not find this machine's network address. Set LIVEKIT_NODE_IP." >&2
     return 1
   fi
-  if ! command -v livekit-server >/dev/null 2>&1; then
-    echo "livekit-server was not found on PATH." >&2
-    echo "Install it from https://docs.livekit.io/home/self-hosting/local/ and try again." >&2
-    return 1
-  fi
-
-  require_free_port "$LIVEKIT_PORT"
-  cat >"$dir/livekit.yaml" <<EOF
+  cat >"$1" <<EOF
 port: ${LIVEKIT_PORT}
 rtc:
   tcp_port: $((LIVEKIT_PORT + 1))
@@ -56,6 +47,20 @@ webhook:
 logging:
   level: warn
 EOF
+}
+
+# start_livekit DIR: writes the config into DIR, starts LiveKit in the
+# background with its log in DIR/livekit.log, and sets LIVEKIT_PID for the
+# caller to stop it.
+start_livekit() {
+  local dir="$1"
+  if ! command -v livekit-server >/dev/null 2>&1; then
+    echo "livekit-server was not found on PATH." >&2
+    echo "Install it from https://docs.livekit.io/home/self-hosting/local/ and try again." >&2
+    return 1
+  fi
+  require_free_port "$LIVEKIT_PORT"
+  write_livekit_config "$dir/livekit.yaml"
   livekit-server --config "$dir/livekit.yaml" >"$dir/livekit.log" 2>&1 &
   export LIVEKIT_PID=$!
   wait_for "${LIVEKIT_API_URL}" "LiveKit"
