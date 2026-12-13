@@ -18,6 +18,7 @@ Self-hosted video calls: a Go server that serves the web app and issues LiveKit 
 ## Traps
 
 - **Wrong-key limit.** e2e runs share the server's ten-wrong-keys-per-ten-minutes limit per address. `scripts/e2e.sh` starts a fresh server each run, which resets it.
+- **Hidden video stalls.** LiveKit's adaptive stream pauses video whose element has no size, so a `display: none` video never gets its first frame. Hide tile video with opacity.
 - **Generated output.** `web/dist` is build output embedded by `web/embed.go`. Edit `web/src` instead.
 
 ## Standard
