@@ -97,6 +97,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let wakeLock: WakeLockSentinel | undefined;
   let knocks: Knock[] = [];
   let knockVersion = -1;
+  let switching = false;
   let mutedWatch: { track: LocalAudioTrack; stop: () => void } | undefined;
   let rejoinProof = grant.rejoin;
   let rejoining = false;
@@ -104,6 +105,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let micWanted = init.micOn;
   let cameraWanted = init.cameraOn;
   let wasSharing = false;
+  // The devices last seen in use, to say when one changes without being asked.
+  const inUse: Partial<Record<'microphone' | 'camera', string>> = {};
 
   const room = new Room({
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
@@ -241,6 +244,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
     people.update(room, locked, memberBusy, knocks);
     watchWhileMuted();
+    noticeDeviceChange('microphone', Track.Source.Microphone);
+    noticeDeviceChange('camera', Track.Source.Camera);
 
     const micOn = local.isMicrophoneEnabled;
     const cameraOn = local.isCameraEnabled;
@@ -364,12 +369,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   async function switchDevice(kind: DeviceKind, deviceId: string): Promise<void> {
     choices[kind] = deviceId;
     storage.setDevices(choices);
+    switching = true;
     await attempt(
       async () => {
         if (!(await room.switchActiveDevice(kind, deviceId, true))) throw new Error('switch failed');
       },
       () => 'Could not switch to that device.',
     );
+    // The redraw after the switch records the new device as chosen, not as a surprise.
+    requestAnimationFrame(() => {
+      if (!ended) render();
+      switching = false;
+    });
     void settings.refresh(room);
   }
 
@@ -397,6 +408,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     if (publication.isSubscribed && publication.source === Track.Source.Camera) {
       publication.setVideoQuality(dataSaver === 'low' ? VideoQuality.LOW : VideoQuality.HIGH);
     }
+  }
+
+  /**
+   * Says when the microphone or camera in use changes on its own, as when one
+   * is unplugged and LiveKit falls back to another.
+   */
+  function noticeDeviceChange(what: 'microphone' | 'camera', source: Track.Source): void {
+    const track = local.getTrackPublication(source)?.track?.mediaStreamTrack;
+    if (!track || track.readyState !== 'live' || !track.label) return;
+    const before = inUse[what];
+    inUse[what] = track.label;
+    if (before && before !== track.label && !switching) toast(`Your ${what} changed to ${track.label}.`);
   }
 
   /** While the microphone is muted, listens for speech, to say that nobody hears it. */
