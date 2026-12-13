@@ -26,9 +26,10 @@ check:
 	go test -race ./...
 	cd web && npm ci && npm run check && npm test && npm run build
 
-# Browser tests against a running server. See e2e/README.md.
+# Browser tests against a fresh local LiveKit and server. See e2e/README.md.
 e2e:
-	cd e2e && npm ci && npx playwright test
+	cd e2e && npm ci
+	./scripts/e2e.sh
 
 fmt:
 	gofmt -w .
