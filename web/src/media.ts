@@ -54,25 +54,33 @@ export function shareCapture(mode: ShareMode): ScreenShareCaptureOptions {
 }
 
 /*
- * How a screen share goes out, whatever the mode, so the mode can change while
- * sharing without publishing again. The mode lives in what the encoder is told:
- * the capture frame rate, the content hint and what to give up first when
- * bandwidth runs short (see applyShareMode).
+ * How a screen share goes out. A text share is one full-size layer: with
+ * smaller layers beside it, a viewer whose tile is a little smaller than the
+ * screen gets the half-size layer scaled up, and text turns soft. A text share
+ * needs little bandwidth anyway, since it changes rarely. A motion share keeps
+ * a half-size layer, so viewers on weak connections still get a smooth picture.
+ *
+ * Switching mode while sharing changes what the encoder is told (see
+ * applyShareMode) but keeps the layers the share started with, so the share
+ * never restarts.
  *
  * VP8 is the codec: livekit-client forces VP9 and AV1 screen shares to the
  * "motion" content hint to avoid Chrome encoder bugs, which gives up the text
  * sharpness those codecs would bring.
  */
-export const SHARE_PUBLISH: TrackPublishOptions = {
-  videoCodec: 'vp8',
-  screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 30 },
-  simulcast: true,
-  // Shared audio is music and film more often than speech, and often stereo.
-  audioPreset: AudioPresets.musicHighQualityStereo,
-  forceStereo: true,
-  dtx: false,
-  red: false,
-};
+export function sharePublish(mode: ShareMode): TrackPublishOptions {
+  return {
+    videoCodec: 'vp8',
+    screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 30 },
+    simulcast: mode === 'motion',
+    degradationPreference: shareDegradation(mode),
+    // Shared audio is music and film more often than speech, and often stereo.
+    audioPreset: AudioPresets.musicHighQualityStereo,
+    forceStereo: true,
+    dtx: false,
+    red: false,
+  };
+}
 
 /** Degradation preference for a share mode: text keeps its pixels, motion keeps its frames. */
 export function shareDegradation(mode: ShareMode): RTCDegradationPreference {

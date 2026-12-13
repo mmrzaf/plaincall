@@ -39,14 +39,14 @@ import { icon, type IconName } from '../icons';
 import {
   CAMERA_PUBLISH,
   SHARE_MODES,
-  SHARE_PUBLISH,
   applyShareMode,
   isShareMode,
   shareCapture,
-  shareDegradation,
+  sharePublish,
   type DataSaver,
 } from '../media';
 import { roomUrl } from '../rooms';
+import { watchMutedSpeech } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
 import { CHAT_TOPIC, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
 import { ChatPanel, PeoplePanel, SettingsPanel, type Panel } from './panels';
@@ -95,6 +95,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let wakeLock: WakeLockSentinel | undefined;
   let knocks: Knock[] = [];
   let knockVersion = -1;
+  let mutedWatch: { track: LocalAudioTrack; stop: () => void } | undefined;
 
   const room = new Room({
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
@@ -231,6 +232,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     saverBadge.hidden = dataSaver === 'off';
     setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
     people.update(room, locked, memberBusy, knocks);
+    watchWhileMuted();
 
     const micOn = local.isMicrophoneEnabled;
     const cameraOn = local.isCameraEnabled;
@@ -331,10 +333,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       () =>
         local.isScreenShareEnabled
           ? local.setScreenShareEnabled(false)
-          : local.setScreenShareEnabled(true, shareCapture(shareMode), {
-              ...SHARE_PUBLISH,
-              degradationPreference: shareDegradation(shareMode),
-            }),
+          : local.setScreenShareEnabled(true, shareCapture(shareMode), sharePublish(shareMode)),
       (error) => (isScreenShareCancelled(error) ? '' : deviceErrorMessage(error, 'screen')),
     );
 
@@ -385,6 +384,28 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     if (publication.isSubscribed && publication.source === Track.Source.Camera) {
       publication.setVideoQuality(dataSaver === 'low' ? VideoQuality.LOW : VideoQuality.HIGH);
     }
+  }
+
+  /** While the microphone is muted, listens for speech, to say that nobody hears it. */
+  function watchWhileMuted(): void {
+    const track = local.getTrackPublication(Track.Source.Microphone)?.track;
+    const muted = track instanceof LocalAudioTrack && !local.isMicrophoneEnabled ? track : undefined;
+    if (mutedWatch?.track === muted) return;
+    stopMutedWatch();
+    if (!muted) return;
+    try {
+      mutedWatch = {
+        track: muted,
+        stop: watchMutedSpeech(muted, () => toast('You are muted.', 'info', { label: 'Unmute', run: () => void toggleMicrophone() })),
+      };
+    } catch {
+      // No Web Audio here. The hint is a convenience; the call works without it.
+    }
+  }
+
+  function stopMutedWatch(): void {
+    mutedWatch?.stop();
+    mutedWatch = undefined;
   }
 
   async function copyLink(): Promise<void> {
@@ -587,6 +608,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   function finish(reason?: DisconnectReason): void {
     if (ended) return;
     ended = true;
+    stopMutedWatch();
     cancelAnimationFrame(frame);
     window.clearTimeout(toastTimer);
     stage.destroy();

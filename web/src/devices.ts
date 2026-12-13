@@ -27,6 +27,8 @@ export function microphoneOptions(deviceId?: string) {
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
+    // Where the browser offers it, a voice model that removes more than noise.
+    voiceIsolation: true,
     channelCount: 1,
   };
 }
