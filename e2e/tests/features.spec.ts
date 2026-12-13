@@ -273,3 +273,32 @@ test('nothing the user sees names the media server', async ({ browser }) => {
   for (const url of scripts.filter((u) => u.startsWith(appOrigin))) expect(url).not.toMatch(/livekit/i);
   await context.close();
 });
+
+test('keyboard shortcuts work the call, and typing in chat is left alone', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: { ...noMedia, micOn: true } });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  const page = host.page;
+
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  // Hold Space to talk.
+  await page.keyboard.down(' ');
+  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeVisible();
+  await page.keyboard.up(' ');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+
+  await page.keyboard.press('c');
+  await expect(page.getByRole('button', { name: /^Chat/ })).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('textbox', { name: 'Message' }).pressSequentially('mmm');
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Unmute' })).toHaveAttribute('aria-keyshortcuts', 'M');
+
+  await host.context.close();
+});

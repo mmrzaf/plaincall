@@ -35,7 +35,7 @@ import {
   microphoneOptions,
   supportsAudioOutputSelection,
 } from '../devices';
-import { append, confirmDialog, h, setText } from '../dom';
+import { append, confirmDialog, h, infoDialog, setText } from '../dom';
 import { icon, type IconName } from '../icons';
 import {
   CAMERA_PUBLISH,
@@ -48,6 +48,7 @@ import {
 } from '../media';
 import { brand } from '../brand';
 import { roomUrl } from '../rooms';
+import { SHORTCUTS, keysFor, shortcutFor } from '../shortcuts';
 import { watchMutedSpeech } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
 import { CHAT_TOPIC, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
@@ -78,6 +79,8 @@ type ControlState = {
   disabled?: boolean;
   /** For buttons that open a panel: whether it is open. */
   expanded?: boolean;
+  /** The keyboard shortcut, shown as a tooltip and told to screen readers. */
+  shortcut?: string;
   /** A small count on the button, with what it means for screen readers. */
   badge?: { text: string; label: string; attention?: boolean };
 };
@@ -265,12 +268,13 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       cameraWanted = cameraOn;
       wasSharing = sharing;
     }
-    setControl(micButton, { icon: micOn ? 'mic' : 'micOff', label: micOn ? 'Mute' : 'Unmute', off: !micOn });
+    setControl(micButton, { icon: micOn ? 'mic' : 'micOff', label: micOn ? 'Mute' : 'Unmute', off: !micOn, shortcut: keysFor('microphone') });
     setControl(cameraButton, {
       icon: cameraOn ? 'video' : 'videoOff',
       label: cameraOn ? 'Stop video' : 'Start video',
       off: !cameraOn,
       disabled: dataSaver === 'audio',
+      shortcut: keysFor('camera'),
     });
     setControl(shareButton, {
       icon: sharing ? 'monitorOff' : 'monitorUp',
@@ -283,6 +287,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       label: 'Chat',
       active: chat.panel.open,
       expanded: chat.panel.open,
+      shortcut: keysFor('chat'),
       badge: unread > 0 ? { text: unread > 9 ? '9+' : String(unread), label: `${unread} unread` } : undefined,
     });
     const everyone = room.remoteParticipants.size + 1;
@@ -291,6 +296,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       label: 'People',
       active: people.panel.open,
       expanded: people.panel.open,
+      shortcut: keysFor('people'),
       badge:
         knocks.length > 0
           ? { text: String(knocks.length), label: `${knocks.length} asking to join`, attention: true }
@@ -300,9 +306,14 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     setControl(leaveButton, { icon: 'phoneOff', label: 'Leave' });
   }
 
+  const panelButtons = { people: peopleButton, settings: settingsButton, chat: chatButton };
+
   function openPanel(which: 'people' | 'settings' | 'chat' | null): void {
-    for (const [name, panel] of Object.entries(panels)) {
-      panel.open = name === which && !panel.open;
+    for (const [name, panel] of Object.entries(panels) as [keyof typeof panels, Panel][]) {
+      const open = name === which && !panel.open;
+      // Closing the panel that holds focus hands it back to the panel's button.
+      if (!open && panel.open && panel.el.contains(document.activeElement)) panelButtons[name].focus();
+      panel.open = open;
     }
     if (settings.panel.open) void settings.refresh(room);
     if (chat.panel.open) {
@@ -593,9 +604,66 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     else void room.disconnect();
   });
 
+  // Hold Space to talk: the microphone opens while the key is down.
+  let talking = false;
+  const stopTalking = (): void => {
+    if (!talking) return;
+    talking = false;
+    void local.setMicrophoneEnabled(false).finally(schedule);
+  };
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !ended) openPanel(null);
+    if (ended || document.querySelector('dialog[open]')) return;
+    if (event.key === 'Escape') {
+      openPanel(null);
+      return;
+    }
+    const action = shortcutFor({
+      key: event.key,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      repeat: event.repeat,
+      target: event.target instanceof HTMLElement ? event.target : null,
+    });
+    if (!action) return;
+    event.preventDefault();
+    switch (action) {
+      case 'microphone':
+        void toggleMicrophone();
+        break;
+      case 'camera':
+        if (dataSaver !== 'audio') void toggleCamera();
+        break;
+      case 'chat':
+      case 'people':
+        openPanel(action);
+        break;
+      case 'help':
+        showShortcuts();
+        break;
+      case 'talk':
+        if (!talking && !local.isMicrophoneEnabled && local.getTrackPublication(Track.Source.Microphone)) {
+          talking = true;
+          void attempt(() => local.setMicrophoneEnabled(true), (error) => deviceErrorMessage(error, 'microphone'));
+        }
+        break;
+    }
   });
+  document.addEventListener('keyup', (event) => {
+    if (event.key === ' ') stopTalking();
+  });
+  window.addEventListener('blur', stopTalking);
+
+  function showShortcuts(): void {
+    infoDialog(
+      'Keyboard shortcuts',
+      h(
+        'dl',
+        { class: 'shortcuts' },
+        ...SHORTCUTS.flatMap((s) => [h('dt', null, h('kbd', null, s.keys)), h('dd', null, s.label)]),
+      ),
+    );
+  }
 
   const redraw = (): void => schedule();
   room
@@ -859,6 +927,8 @@ function setControl(button: HTMLButtonElement, state: ControlState): void {
   button.classList.toggle('active', state.active === true);
   button.disabled = state.disabled === true;
   button.setAttribute('aria-label', badge ? `${state.label}, ${badge.label}` : state.label);
+  button.title = state.shortcut ? `${state.label} (${state.shortcut})` : state.label;
+  if (state.shortcut) button.setAttribute('aria-keyshortcuts', state.shortcut);
   if (state.expanded === undefined) button.removeAttribute('aria-expanded');
   else button.setAttribute('aria-expanded', String(state.expanded));
 }
