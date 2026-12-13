@@ -72,6 +72,10 @@ type Server struct {
 	failures *ratelimit.Limiter
 	hub      *rooms.Hub
 	wait     time.Duration
+	brand    branding
+	// index is the app's index page with the brand in it, or nil when the
+	// app has not been built.
+	index []byte
 	// webhooks is true once a verified webhook from LiveKit has arrived.
 	webhooks atomic.Bool
 	// webhookCheck is set while a check for missing webhooks is pending or
@@ -89,7 +93,7 @@ func New(opts Options) *Server {
 	if wait <= 0 {
 		wait = defaultWaitTimeout
 	}
-	return &Server{
+	s := &Server{
 		cfg:      opts.Config,
 		lk:       opts.LiveKit,
 		assets:   opts.Assets,
@@ -98,7 +102,19 @@ func New(opts Options) *Server {
 		failures: ratelimit.New(keyFailuresPer10Minutes, 10*time.Minute),
 		hub:      rooms.New(),
 		wait:     wait,
+		brand:    newBranding(opts.Config.Brand),
 	}
+	if opts.Assets == nil {
+		return s
+	}
+	if index, err := fs.ReadFile(opts.Assets, "index.html"); err == nil {
+		s.index, err = brandIndex(index, opts.Config.Brand, s.brand)
+		if err != nil {
+			// The page comes from this build, so this is a bug, not a setting.
+			panic(err)
+		}
+	}
+	return s
 }
 
 // Maintain clears abandoned join requests and expired removals until ctx
@@ -132,6 +148,9 @@ func (s *Server) Handler() http.Handler {
 	// LiveKit signs its webhooks, and they all come from one address, so they
 	// are not rate-limited like browsers.
 	mux.HandleFunc("POST /api/livekit/webhook", s.webhook)
+	mux.HandleFunc("GET "+brandThemePath, s.brandTheme)
+	mux.HandleFunc("GET "+brandLogoPath, brandImage(s.brand.logo))
+	mux.HandleFunc("GET "+brandFaviconPath, brandImage(s.brand.icon))
 	mux.HandleFunc("GET /", s.static)
 	return s.recoverer(s.securityHeaders(s.logRequests(mux)))
 }

@@ -72,6 +72,7 @@ PlainCall reads environment variables.
 | `PLAINCALL_ADDR` | no | Listen address. Default `:8080`. |
 | `PLAINCALL_MAX_PARTICIPANTS` | no | People per room, 2 to 500. Default `20`. A full room tells the next person it is full. |
 | `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the client address from `X-Forwarded-For`. Default `false`. |
+| `PLAINCALL_BRAND_NAME`, `_NOTICE`, `_ACCENT`, `_LOGO`, `_FAVICON` | no | Present PlainCall under your own name, colour and images. See [Branding](docs/DEPLOYMENT.md#branding). |
 
 ## HTTP API
 

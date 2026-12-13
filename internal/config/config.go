@@ -35,6 +35,8 @@ type Config struct {
 	// LiveKitAPIKey and LiveKitAPISecret authenticate against LiveKit.
 	LiveKitAPIKey    string
 	LiveKitAPISecret string
+	// Brand is how this installation presents itself.
+	Brand Brand
 }
 
 // Load reads the configuration through getenv, which is normally os.Getenv.
@@ -97,6 +99,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.LiveKitAPISecret == "" {
 		fail("LIVEKIT_API_SECRET is required")
 	}
+
+	brand, brandErrs := loadBrand(get)
+	errs = append(errs, brandErrs...)
+	cfg.Brand = brand
 
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err

@@ -46,6 +46,7 @@ import {
   sharePublish,
   type DataSaver,
 } from '../media';
+import { brand } from '../brand';
 import { roomUrl } from '../rooms';
 import { watchMutedSpeech } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
@@ -209,7 +210,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       audioSink,
     ),
   );
-  document.title = `${init.room} · PlainCall`;
+  document.title = `${init.room} · ${brand().name}`;
 
   // ---- Rendering ----------------------------------------------------------
 
@@ -632,7 +633,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     window.removeEventListener('online', wakeRejoin);
     stage.destroy();
     releaseWakeLock();
-    document.title = 'PlainCall';
+    document.title = brand().name;
     showMessage(root, { ...ending, action: { label: 'Rejoin', onClick: () => window.location.reload() }, home: true });
   }
 

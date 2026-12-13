@@ -10,6 +10,7 @@ import {
 } from '../devices';
 import { field, h, setText } from '../dom';
 import { icon, setIcon } from '../icons';
+import { brand } from '../brand';
 import { storage, type DeviceChoices } from '../storage';
 import type { CallInit } from './call';
 
@@ -88,6 +89,7 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     'form',
     { class: 'card form', novalidate: true },
     h('h1', null, 'Join ', h('span', { class: 'room-name' }, room)),
+    brand().notice ? h('p', { class: 'brand-notice' }, brand().notice) : null,
     field('Your name', nameInput),
     keyArea,
     h(
@@ -107,7 +109,11 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     h(
       'main',
       { class: 'lobby' },
-      h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '/' }, 'PlainCall')),
+      h(
+        'header',
+        { class: 'topbar' },
+        h('a', { class: 'brand', href: '/' }, brand().logo ? h('img', { src: brand().logo, alt: '' }) : null, brand().name),
+      ),
       h('div', { class: 'lobby-body' }, preview, form),
     ),
   );

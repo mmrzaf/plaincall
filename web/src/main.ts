@@ -1,4 +1,5 @@
 import './styles.css';
+import { brand } from './brand';
 import { roomFromPath } from './rooms';
 import { showLanding } from './views/landing';
 import { showMessage } from './views/message';
@@ -41,7 +42,7 @@ async function start(): Promise<void> {
 
   // Use the canonical spelling of the room in the address bar.
   if (path !== `/${room}`) window.history.replaceState(null, '', `/${room}`);
-  document.title = `${room} · PlainCall`;
+  document.title = `${room} · ${brand().name}`;
   showLobby(app, room, (init) => void startCall(app, init));
 }
 

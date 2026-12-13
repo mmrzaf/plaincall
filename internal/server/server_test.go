@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -192,19 +193,31 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		LiveKitURL:      "wss://rtc.example.com",
 		LiveKitAPIURL:   "http://livekit:7880",
 		MaxParticipants: 20,
+		Brand:           config.DefaultBrand(),
 	}
 	for _, m := range mutate {
 		m(&cfg)
 	}
 	lk := &fakeLiveKit{}
 	assets := fstest.MapFS{
-		"index.html":       {Data: []byte("<html>app</html>")},
+		"index.html":       {Data: sourceIndex(t)},
 		"favicon.svg":      {Data: []byte("<svg/>")},
 		"assets/app-1.js":  {Data: []byte("console.log(1)")},
 		"assets/app-1.css": {Data: []byte("body{}")},
 	}
 	srv := New(Options{Config: cfg, LiveKit: lk, Assets: assets, WaitTimeout: testWait})
 	return &harness{lk: lk, srv: srv, handler: srv.Handler()}
+}
+
+// sourceIndex is the app's real index page, so branding is tested against
+// the markup it edits.
+func sourceIndex(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile("../../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func (h *harness) do(method, target, body string, headers ...string) *httptest.ResponseRecorder {
@@ -563,7 +576,7 @@ func TestStatic(t *testing.T) {
 
 	for _, path := range []string{"/", "/standup", "/some-room-name", "/standup/", "/index.html", "/assets", "/missing.txt"} {
 		rec := h.do(http.MethodGet, path, "")
-		if rec.Code != http.StatusOK || rec.Body.String() != "<html>app</html>" {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 			t.Errorf("GET %s = %d %q, want the index page", path, rec.Code, rec.Body.String())
 		}
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
@@ -593,7 +606,7 @@ func TestStatic(t *testing.T) {
 	if rec.Code < 300 || rec.Code > 399 || rec.Header().Get("Location") != "/etc/passwd" {
 		t.Errorf("traversal = %d to %q, want a redirect to the cleaned path", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := h.do(http.MethodGet, "/etc/passwd", ""); rec.Body.String() != "<html>app</html>" {
+	if rec := h.do(http.MethodGet, "/etc/passwd", ""); !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 		t.Errorf("/etc/passwd served %q", rec.Body.String())
 	}
 }

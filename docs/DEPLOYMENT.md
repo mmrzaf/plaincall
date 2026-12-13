@@ -68,6 +68,22 @@ docker compose up -d
 
 Logs record which label joined a room or performed an action, never the secret.
 
+## Branding
+
+PlainCall can carry your name, colour and logo. Every setting is optional and goes in `.env`:
+
+| Variable | What it does |
+| --- | --- |
+| `PLAINCALL_BRAND_NAME` | Name in page titles, the start page and the join page header, up to 40 characters. Default `PlainCall`. |
+| `PLAINCALL_BRAND_NOTICE` | One line of plain text on the start and join pages, up to 300 characters, such as who the calls are for or where to get help. |
+| `PLAINCALL_BRAND_ACCENT` | Accent colour as `#rrggbb`, for buttons, focus rings and highlights. It must reach 3:1 contrast against the dark page so focus stays visible. Button text turns black or white to stay readable, and accent-coloured text is lightened where it needs to be. |
+| `PLAINCALL_BRAND_LOGO` | Path to a logo (up to 256 KB), shown on the start page and in the join page header. |
+| `PLAINCALL_BRAND_FAVICON` | Path to a favicon (up to 128 KB). |
+
+Images may be PNG, JPEG, GIF, WebP, ICO or SVG. The type is read from the file's content, not its name. SVG files with scripts, event handlers or `foreignObject` are refused. With the Compose file, put the images in `deploy/brand/` next to `compose.yml` (or the directory named by `PLAINCALL_BRAND_DIR`) and refer to them as `/run/brand/logo.svg`. The container reads them as an unprivileged user, so keep them world-readable.
+
+PlainCall checks everything at startup and refuses to start with a clear message when a setting is wrong. Images are read once, so run `docker compose up -d --force-recreate plaincall` after changing them.
+
 ## Logs
 
 ```sh

@@ -1,6 +1,15 @@
+import { brand } from '../brand';
 import { h, setText } from '../dom';
 import { icon } from '../icons';
 import { normalizeRoom, randomRoomName } from '../rooms';
+
+/** The installation's logo, or PlainCall's camera mark. */
+function brandMark(): HTMLElement {
+  const logo = brand().logo;
+  return logo
+    ? h('div', { class: 'logo custom' }, h('img', { src: logo, alt: '' }))
+    : h('div', { class: 'logo', 'aria-hidden': 'true' }, icon('video', 26));
+}
 
 /** The start page: pick a room name, or make a random one. */
 export function showLanding(root: HTMLElement, error?: string): void {
@@ -47,9 +56,10 @@ export function showLanding(root: HTMLElement, error?: string): void {
       h(
         'section',
         { class: 'card landing' },
-        h('div', { class: 'logo', 'aria-hidden': 'true' }, icon('video', 26)),
-        h('h1', null, 'PlainCall'),
+        brandMark(),
+        h('h1', null, brand().name),
         h('p', { class: 'muted' }, 'Simple video calls. Pick a room name and share the link.'),
+        brand().notice ? h('p', { class: 'brand-notice' }, brand().notice) : null,
         form,
         status,
         h('div', { class: 'or' }, h('span', null, 'or')),

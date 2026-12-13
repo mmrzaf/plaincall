@@ -15,6 +15,14 @@ services:
       LIVEKIT_API_URL: http://livekit:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
+      PLAINCALL_BRAND_NAME: ${PLAINCALL_BRAND_NAME:-}
+      PLAINCALL_BRAND_NOTICE: ${PLAINCALL_BRAND_NOTICE:-}
+      PLAINCALL_BRAND_ACCENT: ${PLAINCALL_BRAND_ACCENT:-}
+      PLAINCALL_BRAND_LOGO: ${PLAINCALL_BRAND_LOGO:-}
+      PLAINCALL_BRAND_FAVICON: ${PLAINCALL_BRAND_FAVICON:-}
+    volumes:
+      # Branding images, read once at startup. See docs/DEPLOYMENT.md.
+      - ${PLAINCALL_BRAND_DIR:-./brand}:/run/brand:ro
     depends_on:
       - livekit
     healthcheck:
