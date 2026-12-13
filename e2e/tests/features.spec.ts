@@ -320,11 +320,14 @@ test('alone you see the link to share; one to one your own tile moves to a corne
 
   // Drag it to the top left.
   const box = (await self.boundingBox())!;
-  await host.page.mouse.move(box.x + 20, box.y + 20);
+  await host.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await host.page.mouse.down();
   await host.page.mouse.move(40, 80, { steps: 8 });
   await host.page.mouse.up();
   await expect(self).toHaveAttribute('data-corner', 'top-left');
+  // Without dragging: the tile's own button moves it on.
+  await self.getByRole('button', { name: 'Move your tile to the next corner' }).click();
+  await expect(self).toHaveAttribute('data-corner', 'top-right');
 
   // A third person turns it back into a grid.
   const third = await newUser(browser);

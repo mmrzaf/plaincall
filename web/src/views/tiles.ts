@@ -43,6 +43,12 @@ export class Stage {
   private tileCount = 1;
   /** Where your own small tile sits when it is in a corner. */
   private corner: Corner = 'bottom-right';
+  /** Moves your corner tile without dragging, for keyboards and switches. */
+  private readonly moveSelf = h(
+    'button',
+    { class: 'tile-move', type: 'button', 'aria-label': 'Move your tile to the next corner', title: 'Move to the next corner' },
+    icon('move', 16),
+  );
 
   /**
    * @param waiting What to show while nobody else is in the call.
@@ -56,6 +62,12 @@ export class Stage {
     this.observer = new ResizeObserver(() => this.fit());
     this.observer.observe(this.grid);
     this.el.addEventListener('pointerdown', (event) => this.dragSelf(event));
+    this.moveSelf.addEventListener('click', () => {
+      const order: Corner[] = ['bottom-right', 'bottom-left', 'top-left', 'top-right'];
+      this.corner = order[(order.indexOf(this.corner) + 1) % order.length] as Corner;
+      const tile = this.moveSelf.closest<HTMLElement>('.self-view');
+      if (tile) tile.dataset['corner'] = this.corner;
+    });
   }
 
   /** Lets your own corner tile be dragged out of the way; it settles in the nearest corner. */
@@ -143,6 +155,8 @@ export class Stage {
     const self = cameraTiles[0] as Tile;
     self.el.classList.toggle('self-view', cornered);
     self.el.dataset['corner'] = this.corner;
+    if (this.moveSelf.parentElement !== self.media) self.media.append(this.moveSelf);
+    this.moveSelf.hidden = !cornered;
     this.el.classList.toggle('alone', cornered && others === 0);
     this.waiting.hidden = !(cornered && others === 0);
     this.tileCount = cornered ? 1 : participants.length;
