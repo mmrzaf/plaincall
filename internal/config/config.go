@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -21,6 +22,9 @@ const (
 type Config struct {
 	// Addr is the address the HTTP server listens on.
 	Addr string
+	// MetricsAddr, when set, is a separate address serving /metrics, kept
+	// off the public one.
+	MetricsAddr string
 	// TrustProxyHeaders makes the server take the client address from the
 	// last X-Forwarded-For entry. Enable it only behind a reverse proxy.
 	TrustProxyHeaders bool
@@ -48,6 +52,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		Addr:             get("PLAINCALL_ADDR"),
+		MetricsAddr:      get("PLAINCALL_METRICS_ADDR"),
 		LiveKitURL:       strings.TrimRight(get("LIVEKIT_URL"), "/"),
 		LiveKitAPIURL:    strings.TrimRight(get("LIVEKIT_API_URL"), "/"),
 		LiveKitAPIKey:    get("LIVEKIT_API_KEY"),
@@ -55,6 +60,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Addr == "" {
 		cfg.Addr = ":8080"
+	}
+	if cfg.MetricsAddr != "" {
+		if _, port, err := net.SplitHostPort(cfg.MetricsAddr); err != nil || port == "" {
+			fail("PLAINCALL_METRICS_ADDR must be host:port, such as 127.0.0.1:9090")
+		} else if cfg.MetricsAddr == cfg.Addr {
+			fail("PLAINCALL_METRICS_ADDR must differ from PLAINCALL_ADDR, so metrics stay off the public address")
+		}
 	}
 
 	cfg.MaxParticipants = DefaultMaxParticipants

@@ -81,6 +81,20 @@ type Client struct {
 	secret []byte
 	http   *http.Client
 	now    func() time.Time
+	// observe, when set, hears about every call to LiveKit's API.
+	observe func(method string, took time.Duration, err error)
+}
+
+// Observe makes fn hear about every call to LiveKit's API, for metrics.
+// Call it before the client is used.
+func (c *Client) Observe(fn func(method string, took time.Duration, err error)) {
+	c.observe = fn
+}
+
+// Ready reports whether LiveKit's API answers with these credentials. It
+// asks for one room that never exists, so the answer stays small.
+func (c *Client) Ready(ctx context.Context) error {
+	return c.call(ctx, "ListRooms", "", map[string]any{"names": []string{"plaincall-readiness-probe"}}, nil)
 }
 
 // New returns a Client for the LiveKit server at apiURL, which is an http or
@@ -414,7 +428,11 @@ func (c *Client) adminToken(room string) (string, error) {
 }
 
 // call invokes one method of LiveKit's RoomService.
-func (c *Client) call(ctx context.Context, method, room string, in, out any) error {
+func (c *Client) call(ctx context.Context, method, room string, in, out any) (err error) {
+	if c.observe != nil {
+		started := c.now()
+		defer func() { c.observe(method, c.now().Sub(started), err) }()
+	}
 	token, err := c.adminToken(room)
 	if err != nil {
 		return err

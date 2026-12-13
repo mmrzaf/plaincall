@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -438,5 +439,28 @@ func TestUnreachableServer(t *testing.T) {
 	c := New(url, testKey, testSecret)
 	if _, err := c.Presence(context.Background(), "standup"); err == nil {
 		t.Error("expected an error when LiveKit is unreachable")
+	}
+}
+
+func TestReadyAndObserve(t *testing.T) {
+	f, c := newFake(t)
+	var calls []string
+	c.Observe(func(method string, _ time.Duration, err error) {
+		calls = append(calls, fmt.Sprintf("%s %v", method, err == nil))
+	})
+	f.responses["ListRooms"] = `{"rooms":[]}`
+	if err := c.Ready(context.Background()); err != nil {
+		t.Fatalf("Ready: %v", err)
+	}
+	if !f.claims["ListRooms"].Video.RoomList {
+		t.Errorf("grant = %+v", f.claims["ListRooms"].Video)
+	}
+	f.status["ListRooms"] = http.StatusUnauthorized
+	f.responses["ListRooms"] = `{"code":"unauthenticated","msg":"invalid token"}`
+	if err := c.Ready(context.Background()); err == nil {
+		t.Error("Ready accepted refused credentials")
+	}
+	if want := []string{"ListRooms true", "ListRooms false"}; fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Errorf("observed %v, want %v", calls, want)
 	}
 }

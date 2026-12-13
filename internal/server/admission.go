@@ -202,6 +202,7 @@ func (s *Server) issue(w http.ResponseWriter, room, name, identity string, role 
 		writeError(w, http.StatusInternalServerError, "internal", "Could not join the room.")
 		return
 	}
+	s.metrics.tokens.Inc(string(role))
 	writeJSON(w, http.StatusOK, joinResponse{URL: s.cfg.LiveKitURL, Token: token, Role: role, Rejoin: rejoin})
 }
 

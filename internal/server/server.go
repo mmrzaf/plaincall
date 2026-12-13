@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mmrzaf/plaincall/internal/config"
+	"github.com/mmrzaf/plaincall/internal/metrics"
 	"github.com/mmrzaf/plaincall/internal/ratelimit"
 	"github.com/mmrzaf/plaincall/internal/rooms"
 	"github.com/mmrzaf/plaincall/internal/rtc"
@@ -50,6 +51,7 @@ type LiveKit interface {
 	MuteMicrophone(ctx context.Context, room, identity string) error
 	MuteGuests(ctx context.Context, room string) (int, error)
 	SetLocked(ctx context.Context, room string, locked bool) error
+	Ready(ctx context.Context) error
 }
 
 // Options configures a Server.
@@ -62,6 +64,8 @@ type Options struct {
 	// WaitTimeout is how long a guest's join request may wait. Zero means
 	// the default.
 	WaitTimeout time.Duration
+	// Metrics receives the server's metrics. Nil keeps them to itself.
+	Metrics *metrics.Registry
 }
 
 // Server is PlainCall's HTTP handler.
@@ -83,6 +87,8 @@ type Server struct {
 	// webhookCheck is set while a check for missing webhooks is pending or
 	// has already warned.
 	webhookCheck atomic.Bool
+	metrics      instruments
+	readiness    readiness
 }
 
 // New returns a Server.
@@ -95,6 +101,10 @@ func New(opts Options) *Server {
 	if wait <= 0 {
 		wait = defaultWaitTimeout
 	}
+	registry := opts.Metrics
+	if registry == nil {
+		registry = metrics.New()
+	}
 	s := &Server{
 		cfg:      opts.Config,
 		lk:       opts.LiveKit,
@@ -105,6 +115,7 @@ func New(opts Options) *Server {
 		hub:      rooms.New(),
 		wait:     wait,
 		brand:    newBranding(opts.Config.Brand),
+		metrics:  newInstruments(registry),
 	}
 	if opts.Assets == nil {
 		return s
@@ -140,6 +151,7 @@ func (s *Server) Maintain(ctx context.Context) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("POST /api/join", s.limited(s.join))
 	mux.HandleFunc("POST /api/rooms/{room}/kick", s.limited(s.kick))
 	mux.HandleFunc("POST /api/rooms/{room}/end", s.limited(s.end))

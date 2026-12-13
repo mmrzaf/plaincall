@@ -40,6 +40,8 @@ type fakeLiveKit struct {
 	guestsMuted   int
 	locked        []bool
 	sent          []sentData
+	readyErr      error
+	readyCalls    int
 }
 
 type sentData struct {
@@ -173,6 +175,13 @@ func (f *fakeLiveKit) MuteGuests(_ context.Context, room string) (int, error) {
 func (f *fakeLiveKit) SetLocked(_ context.Context, _ string, locked bool) error {
 	f.locked = append(f.locked, locked)
 	return f.actionErr
+}
+
+func (f *fakeLiveKit) Ready(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readyCalls++
+	return f.readyErr
 }
 
 type harness struct {
@@ -655,9 +664,11 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 	for header, want := range map[string]string{
-		"X-Content-Type-Options": "nosniff",
-		"X-Frame-Options":        "DENY",
-		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options":       "nosniff",
+		"X-Frame-Options":              "DENY",
+		"Referrer-Policy":              "no-referrer",
+		"Cross-Origin-Opener-Policy":   "same-origin",
+		"Cross-Origin-Resource-Policy": "same-origin",
 	} {
 		if got := rec.Header().Get(header); got != want {
 			t.Errorf("%s = %q, want %q", header, got, want)
