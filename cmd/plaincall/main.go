@@ -50,16 +50,16 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("load web app: %w", err)
 	}
 
-	handler := server.New(server.Options{
+	srv := server.New(server.Options{
 		Config:  cfg,
 		LiveKit: rtc.New(cfg.LiveKitAPIURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret),
 		Assets:  assets,
 		Logger:  logger,
-	}).Handler()
+	})
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           handler,
+		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -68,6 +68,7 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.Maintain(ctx)
 
 	failed := make(chan error, 1)
 	go func() {

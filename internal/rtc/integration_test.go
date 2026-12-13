@@ -33,7 +33,11 @@ func liveClient(t *testing.T) (*Client, string) {
 func TestLiveKitAcceptsJoinTokens(t *testing.T) {
 	c, base := liveClient(t)
 	for _, role := range []Role{RoleGuest, RoleMember} {
-		token, err := c.JoinToken("integration-room", "Ada", role)
+		identity, err := NewIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, err := c.JoinToken("integration-room", identity, "Ada", role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +63,7 @@ func TestLiveKitRoomLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Presence on a missing room: %v", err)
 	}
-	if presence != (Presence{}) {
+	if presence.Room != (Room{}) || presence.MemberPresent || len(presence.People) != 0 {
 		t.Errorf("a missing room should be empty and unlocked, got %+v", presence)
 	}
 

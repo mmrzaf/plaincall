@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestJoinToken(t *testing.T) {
 	fixed := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return fixed }
 
-	raw, err := c.JoinToken("standup", "Ada Lovelace", RoleMember)
+	raw, err := c.JoinToken("standup", "p_ada", "Ada Lovelace", RoleMember)
 	if err != nil {
 		t.Fatalf("JoinToken: %v", err)
 	}
@@ -50,7 +51,7 @@ func TestJoinToken(t *testing.T) {
 	if claims.Issuer != testKey {
 		t.Errorf("issuer = %q", claims.Issuer)
 	}
-	if !strings.HasPrefix(claims.Subject, "p_") || len(claims.Subject) < 10 {
+	if claims.Subject != "p_ada" {
 		t.Errorf("identity = %q", claims.Subject)
 	}
 	if want := fixed.Add(joinTokenTTL); !claims.ExpiresAt.Equal(want) {
@@ -80,12 +81,57 @@ func TestJoinToken(t *testing.T) {
 	}
 }
 
-func TestJoinTokensHaveDistinctIdentities(t *testing.T) {
-	c := New("http://unused", testKey, testSecret)
-	a, _ := c.JoinToken("standup", "A", RoleGuest)
-	b, _ := c.JoinToken("standup", "A", RoleGuest)
-	if parseToken(t, a).Subject == parseToken(t, b).Subject {
-		t.Error("two joins produced the same identity")
+func TestNewIdentity(t *testing.T) {
+	a, err := NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := NewIdentity()
+	if a == b {
+		t.Error("two identities are the same")
+	}
+	if !strings.HasPrefix(a, "p_") || len(a) < 10 {
+		t.Errorf("identity = %q", a)
+	}
+}
+
+func TestPeopleAndSendData(t *testing.T) {
+	f, c := newFake(t)
+	f.responses["ListParticipants"] = `{"participants":[
+		{"identity":"p_host","state":"ACTIVE","attributes":{"role":"member"}},
+		{"identity":"p_guest","state":"JOINED","attributes":{"role":"guest"}},
+		{"identity":"p_gone","state":"DISCONNECTED","attributes":{"role":"guest"}}]}`
+	people, err := c.People(context.Background(), "standup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Person{{Identity: "p_host", Role: RoleMember}, {Identity: "p_guest", Role: RoleGuest}}
+	if len(people) != 2 || people[0] != want[0] || people[1] != want[1] {
+		t.Errorf("people = %+v", people)
+	}
+
+	if err := c.SendData(context.Background(), "standup", "plaincall.knocks", []byte(`{"a":1}`), []string{"p_host"}); err != nil {
+		t.Fatal(err)
+	}
+	req := f.requests["SendData"]
+	if req["room"] != "standup" || req["topic"] != "plaincall.knocks" || req["kind"] != "RELIABLE" || req["data"] != "eyJhIjoxfQ==" {
+		t.Errorf("request = %v", req)
+	}
+	if to, _ := req["destinationIdentities"].([]any); len(to) != 1 || to[0] != "p_host" {
+		t.Errorf("destinations = %v", req["destinationIdentities"])
+	}
+	if !f.claims["SendData"].Video.RoomAdmin || f.claims["SendData"].Video.Room != "standup" {
+		t.Errorf("grant = %+v", f.claims["SendData"].Video)
+	}
+}
+
+func TestPeopleInMissingRoom(t *testing.T) {
+	f, c := newFake(t)
+	f.status["ListParticipants"] = http.StatusNotFound
+	f.responses["ListParticipants"] = `{"code":"not_found","msg":"room does not exist"}`
+	people, err := c.People(context.Background(), "standup")
+	if err != nil || len(people) != 0 {
+		t.Errorf("people = %v, err = %v", people, err)
 	}
 }
 
@@ -186,7 +232,11 @@ func TestPresence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Presence: %v", err)
 			}
-			if got != tt.want {
+			if len(got.People) != got.Participants {
+				t.Errorf("people = %+v, but %d participants", got.People, got.Participants)
+			}
+			got.People = nil
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Presence = %+v, want %+v", got, tt.want)
 			}
 		})

@@ -4,7 +4,7 @@ Simple, self-hosted video calls. Pick a room name, share the link, talk.
 
 - **No accounts, no database.** Rooms are names in the address, like `call.example.com/standup`.
 - **Hosts hold a key.** Type it once and the browser remembers it. A host can open any room, mute people, remove them, lock the room and end the call.
-- **Guests need only a name.** They get in only while a host is in the room, so a forgotten link is useless when nobody from your team is around.
+- **Guests need only a name.** They get in only while a host is in the room, so a forgotten link is useless when nobody from your team is around. In a locked room they ask to join, and a host lets them in.
 - **Calls work well.** Camera, microphone, screen sharing with audio, chat, pinning someone's tile, device switching, active-speaker highlight, automatic quality adaptation, and an audio-only mode for weak connections.
 
 All media goes through [LiveKit](https://livekit.io), a proven open-source media server. PlainCall is a small Go service that serves the web app and hands out LiveKit access tokens, plus a plain TypeScript front end.
@@ -20,7 +20,7 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Rooms** exist only while someone is in them. Any name of 3 to 48 letters, digits and hyphens works. The start page can also make a random name such as `kfj-2hd-9xq` for calls that should not be guessable.
 
-**Hosts** are people who present a member key. Keys are set by the operator, one per person, so a single person's access can be removed without affecting anyone else. Hosts can join a room at any time, see who is there, remove people, lock the room against new guests, and end the call for everyone.
+**Hosts** are people who present a member key. Keys are set by the operator, one per person, so a single person's access can be removed without affecting anyone else. Hosts can join a room at any time, see who is there, mute or remove people, lock the room, answer requests to join, and end the call for everyone.
 
 **Room style.** The host who starts a room picks how it handles video: *Presentation* (sharp slides: screen shares are full size at a low frame rate, the default), *Meeting* (smooth motion for demos and video) or *Low bandwidth* (smaller video for weak connections). Everyone in the room uses the same style, and a room that is already running keeps its own.
 
@@ -28,7 +28,7 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Pinning** shows one person large for the viewer who pinned them. It changes nothing for anyone else.
 
-**Guests** enter a name. If a host is in the room and it is not locked, they join. Otherwise they see a waiting screen and join automatically when a host arrives. If every host leaves, guests already in the call stay until they leave or a host ends it.
+**Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. If every host leaves, guests already in the call stay until they leave or a host ends it.
 
 ## Quick start for development
 
@@ -77,11 +77,14 @@ The web app is the only intended client.
 
 | Endpoint | Body | Result |
 | --- | --- | --- |
-| `POST /api/join` | `{"room", "name", "key"?, "quality"?}` | `{"url", "token", "role", "quality"}`, or `409 waiting_for_host`, `409 room_full`, `403 room_locked`, `401 invalid_key`. Only a member starting a room chooses `quality` (`presentation`, `meeting` or `low`). |
+| `POST /api/join` | `{"room", "name", "key"?, "quality"?, "request"?, "wait"?}` | `{"url", "token", "role", "quality"}`, or `409 waiting_for_host`, `409 knocking` with `"request"`, `403 denied`, `409 room_full`, `401 invalid_key`. Only a member starting a room chooses `quality` (`presentation`, `meeting` or `low`). A guest asks again with `"wait": true` (and the `request` id while knocking); the server holds that request for up to 25 seconds until a host arrives or answers. |
 | `POST /api/rooms/{room}/kick` | `{"identity"}` | Removes a participant. Needs `Authorization: Bearer <key>`. |
 | `POST /api/rooms/{room}/mute` | `{"identity"}` or `{"all": true}` | Mutes one person's microphone, or every guest's. Needs a key. People can unmute themselves. |
 | `POST /api/rooms/{room}/lock` | `{"locked": true}` | Locks or unlocks the room. Needs a key. |
 | `POST /api/rooms/{room}/end` | none | Ends the call for everyone. Needs a key. |
+| `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also receive this list as a data message on the `plaincall.knocks` topic whenever it changes. |
+| `POST /api/rooms/{room}/knocks/{id}` | `{"admit": true}` or `false` | Lets the person in or turns them away. Needs a key. |
+| `POST /api/livekit/webhook` | LiveKit event | Receives LiveKit's signed webhooks. Anything not signed with the LiveKit API secret is refused. |
 | `GET /healthz` | | `ok` |
 
 A participant's role travels inside the signed LiveKit token as the `role` attribute, so it cannot be changed by the browser.
@@ -89,7 +92,8 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 ## Things worth knowing
 
 - **Room names are guessable.** Anyone who knows `/standup` can wait there, and will be admitted whenever a host is present. For sensitive calls use a random room and lock it once everyone has arrived.
-- **Removing someone does not ban them.** They can rejoin unless the room is locked. Remove, then lock.
+- **Removing someone disconnects them and refuses the connection they had.** They can still ask to join again like any guest, so lock the room to decide whether they come back.
+- **Locks and removals rely on LiveKit's webhooks.** PlainCall checks every new participant against them, which also covers tokens handed out before a lock. If the webhooks do not arrive, PlainCall logs an error a minute after a host joins.
 - **A lock lasts as long as the room does.** It is kept in the LiveKit room and is forgotten a couple of minutes after the last person leaves.
 - **Keys are passwords.** Anyone with a key is a host everywhere. The browser stores it in local storage, so use the "Forget key" link on shared computers. To revoke someone, remove their entry from `PLAINCALL_KEYS` and restart.
 - **Chat is not stored or logged**, and messages pass through the media server like the video does.
@@ -103,7 +107,8 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 ```
 cmd/plaincall/     program entry point and container health check
 internal/config/   environment settings and member keys
-internal/rtc/      LiveKit access tokens and room management
+internal/rtc/      LiveKit access tokens, room management and webhooks
+internal/rooms/    what PlainCall remembers about rooms: locks, removals, requests to join
 internal/server/   HTTP handlers, security headers, static files
 internal/ratelimit small fixed-window rate limiter
 web/               the browser app (TypeScript, Vite) and its embedding
@@ -119,7 +124,7 @@ The front end is plain TypeScript with no framework. Its only runtime dependenci
 ```sh
 make check   # formatting, vet, Go tests with race detector, web typecheck, tests and build
 make test    # tests only
-make e2e     # browser tests against a running server, see e2e/README.md
+make e2e     # browser tests against a fresh local LiveKit and server, see e2e/README.md
 ```
 
 The Go tests use a fake LiveKit. To also test against a real one:

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mmrzaf/plaincall/internal/config"
 	"github.com/mmrzaf/plaincall/internal/rtc"
@@ -16,7 +18,11 @@ import (
 
 const memberKey = "0123456789abcdef0123"
 
+// testWait is how long a guest's join request waits in tests.
+const testWait = 50 * time.Millisecond
+
 type fakeLiveKit struct {
+	mu          sync.Mutex
 	presence    rtc.Presence
 	presenceErr error
 	actionErr   error
@@ -32,6 +38,13 @@ type fakeLiveKit struct {
 	mutedAll      []string
 	guestsMuted   int
 	locked        []bool
+	sent          []sentData
+}
+
+type sentData struct {
+	room, topic string
+	data        string
+	to          []string
 }
 
 type openCall struct {
@@ -41,18 +54,79 @@ type openCall struct {
 }
 
 type tokenCall struct {
-	room, name string
-	role       rtc.Role
+	room, identity, name string
+	role                 rtc.Role
 }
 
-func (f *fakeLiveKit) JoinToken(room, name string, role rtc.Role) (string, error) {
-	f.tokens = append(f.tokens, tokenCall{room, name, role})
+func (f *fakeLiveKit) JoinToken(room, identity, name string, role rtc.Role) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens = append(f.tokens, tokenCall{room, identity, name, role})
 	return "token-for-" + string(role), nil
 }
 
 func (f *fakeLiveKit) Presence(context.Context, string) (rtc.Presence, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.presenceCalls++
 	return f.presence, f.presenceErr
+}
+
+// setPresence changes what the room looks like, safely while requests run.
+func (f *fakeLiveKit) setPresence(p rtc.Presence) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.presence = p
+}
+
+func (f *fakeLiveKit) People(context.Context, string) ([]rtc.Person, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.presence.People, f.presenceErr
+}
+
+func (f *fakeLiveKit) SendData(_ context.Context, room, topic string, data []byte, to []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, sentData{room, topic, string(data), to})
+	return f.actionErr
+}
+
+// ReadWebhook accepts a body of the form {"kind","room","identity","role"}
+// when the Authorization header is "signed". Real signature checks are tested
+// in the rtc package.
+func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
+	if r.Header.Get("Authorization") != "signed" {
+		return rtc.Event{}, rtc.ErrBadWebhook
+	}
+	var body struct {
+		Kind     rtc.EventKind `json:"kind"`
+		Room     string        `json:"room"`
+		Identity string        `json:"identity"`
+		Role     rtc.Role      `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return rtc.Event{}, err
+	}
+	return rtc.Event{Kind: body.Kind, Room: body.Room, Identity: body.Identity, Role: body.Role}, nil
+}
+
+func (f *fakeLiveKit) tokenCalls() []tokenCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]tokenCall(nil), f.tokens...)
+}
+
+func (f *fakeLiveKit) removedCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removed...)
+}
+
+func (f *fakeLiveKit) sentData() []sentData {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sentData(nil), f.sent...)
 }
 
 func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, quality rtc.Quality, max int) (rtc.Room, error) {
@@ -61,6 +135,8 @@ func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, quality rtc.Quali
 }
 
 func (f *fakeLiveKit) Remove(_ context.Context, room, identity string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.removed = append(f.removed, room+"/"+identity)
 	return f.actionErr
 }
@@ -87,6 +163,7 @@ func (f *fakeLiveKit) SetLocked(_ context.Context, _ string, locked bool) error 
 
 type harness struct {
 	lk      *fakeLiveKit
+	srv     *Server
 	handler http.Handler
 }
 
@@ -113,7 +190,8 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		"assets/app-1.js":  {Data: []byte("console.log(1)")},
 		"assets/app-1.css": {Data: []byte("body{}")},
 	}
-	return &harness{lk: lk, handler: New(Options{Config: cfg, LiveKit: lk, Assets: assets}).Handler()}
+	srv := New(Options{Config: cfg, LiveKit: lk, Assets: assets, WaitTimeout: testWait})
+	return &harness{lk: lk, srv: srv, handler: srv.Handler()}
 }
 
 func (h *harness) do(method, target, body string, headers ...string) *httptest.ResponseRecorder {
@@ -174,16 +252,13 @@ func TestGuestJoinsWhileHostPresent(t *testing.T) {
 	if got.URL != "wss://rtc.example.com" || got.Token != "token-for-guest" || got.Role != rtc.RoleGuest {
 		t.Errorf("response = %+v", got)
 	}
-	want := tokenCall{room: "standup", name: "Ada Lovelace", role: rtc.RoleGuest}
-	if len(h.lk.tokens) != 1 || h.lk.tokens[0] != want {
-		t.Errorf("tokens = %+v, want %+v", h.lk.tokens, want)
+	tokens := h.lk.tokenCalls()
+	if len(tokens) != 1 || tokens[0].room != "standup" || tokens[0].name != "Ada Lovelace" || tokens[0].role != rtc.RoleGuest {
+		t.Errorf("tokens = %+v", tokens)
 	}
-}
-
-func TestGuestRefusedWhenLocked(t *testing.T) {
-	h := newHarness(t)
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Locked: true}, MemberPresent: true}
-	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusForbidden, "room_locked")
+	if !strings.HasPrefix(tokens[0].identity, "p_") {
+		t.Errorf("identity = %q", tokens[0].identity)
+	}
 }
 
 func TestMemberJoinsAnyRoom(t *testing.T) {
@@ -262,10 +337,8 @@ func TestFullRoom(t *testing.T) {
 	expectError(t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`), http.StatusConflict, "room_full")
 }
 
-func TestFullRoomAnswersLockedAndWaitingFirst(t *testing.T) {
+func TestFullRoomAnswersWaitingFirst(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 2 })
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Participants: 2, Locked: true}, MemberPresent: true}
-	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusForbidden, "room_locked")
 	h.lk.presence = rtc.Presence{Room: rtc.Room{Participants: 2}}
 	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusConflict, "waiting_for_host")
 }

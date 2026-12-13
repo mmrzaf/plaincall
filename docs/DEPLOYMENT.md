@@ -108,6 +108,14 @@ docker compose -f compose.yml -f compose.turn.yml up -d
 
 Port `443/udp` must be free on the host. TURN over TLS uses `5349/tcp` because Traefik already holds `443/tcp` on a single-address server. To cover the strictest firewalls, give TURN its own public address or put it behind a layer-4 load balancer and advertise `443/tcp`.
 
+## Webhooks and room creation
+
+`livekit.yaml` makes LiveKit send its webhooks to `http://plaincall:8080/api/livekit/webhook`, signed with the API key in `LIVEKIT_WEBHOOK_API_KEY` (Compose sets it to `LIVEKIT_API_KEY`). PlainCall uses them to admit waiting guests the moment a host arrives and to disconnect anyone a lock or a removal refuses. It also sets `room.auto_create: false`, so only a host can open a room.
+
+If you run LiveKit some other way, keep both settings. Without webhooks, guests are still admitted, up to 25 seconds late, but locks and removals do not hold against tokens issued earlier, and PlainCall logs `no webhooks from LiveKit` a minute after a host joins.
+
+PlainCall keeps what it knows about locks and removals in memory, and LiveKit stays the record. Run one PlainCall for each LiveKit. After a restart, PlainCall reads each room back from LiveKit when someone next joins it; a locked room then admits only the people already in it.
+
 ## Upgrading
 
 ```sh
@@ -116,6 +124,8 @@ docker compose up -d
 ```
 
 Set `PLAINCALL_IMAGE` (for example `ghcr.io/mmrzaf/plaincall:1.0.0`) and `LIVEKIT_VERSION` in `.env` to control when versions change. Active calls are dropped while containers restart.
+
+When upgrading from a release before webhooks, take the new `compose.yml` and `livekit.yaml` from `deploy/` as well. `.env` needs no changes.
 
 Upgrade one component at a time, and check a two-person call after each:
 
@@ -152,6 +162,8 @@ Any reverse proxy that terminates TLS and forwards WebSockets works. Proxy the m
 **The container starts but stays unhealthy.** The health check calls `/plaincall healthcheck`, which asks `/healthz` on `PLAINCALL_ADDR`. Read `docker compose logs plaincall`. PlainCall exits at start if a setting is missing or a key is too short.
 
 **Guests see "Waiting for the host" forever.** A host must be in the room. Hosts join by entering a key on the join screen.
+
+**The log says `no webhooks from LiveKit`.** LiveKit cannot reach PlainCall, or signs with another key. Check the `webhook` section of `livekit.yaml`, that `LIVEKIT_WEBHOOK_API_KEY` equals `LIVEKIT_API_KEY`, and `docker compose logs livekit` for delivery errors.
 
 **The call connects but nobody's video or sound arrives.** Media ports are blocked. Confirm `7881/tcp` and `7882/udp` are open in the server firewall and any cloud security group. When UDP is blocked but `7881/tcp` is open, media falls back to TCP with lower quality. If some networks still fail, enable TURN. Also check that the RTC name is DNS-only and resolves to the server's public address.
 

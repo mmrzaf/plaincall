@@ -48,6 +48,8 @@ services:
     command: ["--config", "/etc/livekit.yaml"]
     environment:
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+      # Webhooks to PlainCall are signed with this key's secret.
+      LIVEKIT_WEBHOOK_API_KEY: ${LIVEKIT_API_KEY}
       NODE_IP: ${PLAINCALL_SERVER_PUBLIC_IP:?Set PLAINCALL_SERVER_PUBLIC_IP in .env}
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro

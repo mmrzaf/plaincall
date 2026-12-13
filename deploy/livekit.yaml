@@ -1,5 +1,5 @@
 # LiveKit server settings. The API key and secret are not set here; Compose
-# passes them in through the LIVEKIT_KEYS environment variable.
+# passes them in through LIVEKIT_KEYS and LIVEKIT_WEBHOOK_API_KEY.
 
 port: 7880
 
@@ -11,10 +11,19 @@ rtc:
   use_external_ip: false
 
 room:
+  # Only PlainCall opens rooms, when a host joins. Without this, an old guest
+  # token could reopen a room after a host ended the call.
+  auto_create: false
   # The number of people per room is PLAINCALL_MAX_PARTICIPANTS in .env.
   # Seconds an empty room lingers. A room's lock is forgotten when it closes.
   empty_timeout: 120
   departure_timeout: 20
+
+# PlainCall enforces locks and removals, and admits waiting guests the moment
+# a host arrives, from these notifications.
+webhook:
+  urls:
+    - http://plaincall:8080/api/livekit/webhook
 
 logging:
   level: info

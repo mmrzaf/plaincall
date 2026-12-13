@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mmrzaf/plaincall/internal/config"
 	"github.com/mmrzaf/plaincall/internal/ratelimit"
+	"github.com/mmrzaf/plaincall/internal/rooms"
 	"github.com/mmrzaf/plaincall/internal/rtc"
 )
 
@@ -21,12 +23,23 @@ const (
 	requestsPerMinute = 120
 	// Wrong keys allowed per client address every ten minutes.
 	keyFailuresPer10Minutes = 10
+	// How long a guest's join request waits for a host or an answer before
+	// the browser is told to ask again. It stays below the server's write
+	// timeout and common proxy timeouts.
+	defaultWaitTimeout = 25 * time.Second
+	// How often abandoned join requests and expired removals are cleared.
+	sweepInterval = 5 * time.Second
+	// How long after a host joins LiveKit's webhook must have arrived.
+	webhookGrace = time.Minute
 )
 
 // LiveKit is what the server needs from the media server.
 type LiveKit interface {
-	JoinToken(room, name string, role rtc.Role) (string, error)
+	JoinToken(room, identity, name string, role rtc.Role) (string, error)
 	Presence(ctx context.Context, room string) (rtc.Presence, error)
+	People(ctx context.Context, room string) ([]rtc.Person, error)
+	SendData(ctx context.Context, room, topic string, data []byte, to []string) error
+	ReadWebhook(r *http.Request) (rtc.Event, error)
 	OpenRoom(ctx context.Context, room string, quality rtc.Quality, maxParticipants int) (rtc.Room, error)
 	Remove(ctx context.Context, room, identity string) error
 	End(ctx context.Context, room string) error
@@ -42,6 +55,9 @@ type Options struct {
 	// Assets holds the built web app, with index.html at its root.
 	Assets fs.FS
 	Logger *slog.Logger
+	// WaitTimeout is how long a guest's join request may wait. Zero means
+	// the default.
+	WaitTimeout time.Duration
 }
 
 // Server is PlainCall's HTTP handler.
@@ -52,6 +68,13 @@ type Server struct {
 	log      *slog.Logger
 	requests *ratelimit.Limiter
 	failures *ratelimit.Limiter
+	hub      *rooms.Hub
+	wait     time.Duration
+	// webhooks is true once a verified webhook from LiveKit has arrived.
+	webhooks atomic.Bool
+	// webhookCheck is set while a check for missing webhooks is pending or
+	// has already warned.
+	webhookCheck atomic.Bool
 }
 
 // New returns a Server.
@@ -60,6 +83,10 @@ func New(opts Options) *Server {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	wait := opts.WaitTimeout
+	if wait <= 0 {
+		wait = defaultWaitTimeout
+	}
 	return &Server{
 		cfg:      opts.Config,
 		lk:       opts.LiveKit,
@@ -67,6 +94,25 @@ func New(opts Options) *Server {
 		log:      logger,
 		requests: ratelimit.New(requestsPerMinute, time.Minute),
 		failures: ratelimit.New(keyFailuresPer10Minutes, 10*time.Minute),
+		hub:      rooms.New(),
+		wait:     wait,
+	}
+}
+
+// Maintain clears abandoned join requests and expired removals until ctx
+// ends, and tells hosts when the requests in their room change.
+func (s *Server) Maintain(ctx context.Context) {
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, room := range s.hub.Sweep() {
+				s.announceKnocks(room)
+			}
+		}
 	}
 }
 
@@ -79,6 +125,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{room}/end", s.limited(s.end))
 	mux.HandleFunc("POST /api/rooms/{room}/mute", s.limited(s.mute))
 	mux.HandleFunc("POST /api/rooms/{room}/lock", s.limited(s.lock))
+	mux.HandleFunc("GET /api/rooms/{room}/knocks", s.limited(s.knocks))
+	mux.HandleFunc("POST /api/rooms/{room}/knocks/{id}", s.limited(s.answer))
+	// LiveKit signs its webhooks, and they all come from one address, so they
+	// are not rate-limited like browsers.
+	mux.HandleFunc("POST /api/livekit/webhook", s.webhook)
 	mux.HandleFunc("GET /", s.static)
 	return s.recoverer(s.securityHeaders(s.logRequests(mux)))
 }
