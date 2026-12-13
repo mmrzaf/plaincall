@@ -30,6 +30,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+require_free_port "$PLAINCALL_PORT"
 start_livekit "$work"
 pids+=("$LIVEKIT_PID")
 

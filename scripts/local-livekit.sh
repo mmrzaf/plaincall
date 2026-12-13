@@ -6,6 +6,8 @@
 #   LIVEKIT_PORT       signalling port (default 7880); media uses the next two
 #   LIVEKIT_NODE_IP    address advertised to browsers (default: this machine's
 #                      LAN address; Firefox will not use a loopback address)
+#
+# PLAINCALL_ADDR must be set: LiveKit sends its webhooks there.
 
 LIVEKIT_PORT="${LIVEKIT_PORT:-7880}"
 export LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-devkey}"
@@ -33,6 +35,7 @@ start_livekit() {
     return 1
   fi
 
+  require_free_port "$LIVEKIT_PORT"
   cat >"$dir/livekit.yaml" <<EOF
 port: ${LIVEKIT_PORT}
 rtc:
@@ -46,12 +49,25 @@ room:
   departure_timeout: 10
 keys:
   ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+webhook:
+  api_key: ${LIVEKIT_API_KEY}
+  urls:
+    - http://${PLAINCALL_ADDR:?PLAINCALL_ADDR must be set}/api/livekit/webhook
 logging:
   level: warn
 EOF
   livekit-server --config "$dir/livekit.yaml" >"$dir/livekit.log" 2>&1 &
   export LIVEKIT_PID=$!
   wait_for "${LIVEKIT_API_URL}" "LiveKit"
+}
+
+# require_free_port PORT: fails when something already listens on PORT, so a
+# leftover server is never mistaken for the one this script starts.
+require_free_port() {
+  if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then
+    echo "Port $1 is already in use. Stop what runs there, or choose other ports." >&2
+    return 1
+  fi
 }
 
 # wait_for URL NAME: waits up to ten seconds for URL to answer.
