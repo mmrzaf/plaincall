@@ -5,7 +5,7 @@ Simple, self-hosted video calls. Pick a room name, share the link, talk.
 - **No accounts, no database.** Rooms are names in the address, like `call.example.com/standup`.
 - **Hosts hold a key.** Type it once and the browser remembers it. A host can open any room, mute people, remove them, lock the room and end the call.
 - **Guests need only a name.** They get in only while a host is in the room, so a forgotten link is useless when nobody from your team is around. In a locked room they ask to join, and a host lets them in.
-- **Calls work well.** Camera, microphone, screen sharing with audio, chat, pinning someone's tile, device switching, active-speaker highlight, video that adapts to each viewer's screen and connection, and a data saver for weak connections.
+- **Calls work well.** Camera, microphone, screen sharing with audio, chat, raised hands, pinning someone's tile, device switching, active-speaker highlight, keyboard shortcuts, video that adapts to each viewer's screen and connection, a data saver for weak connections, and connection details for when a call goes wrong.
 
 All media goes through [LiveKit](https://livekit.io), a proven open-source media server. PlainCall is a small Go service that serves the web app and hands out LiveKit access tokens, plus a plain TypeScript front end.
 
@@ -73,6 +73,7 @@ PlainCall reads environment variables.
 | `LIVEKIT_API_URL` | no | Address this server uses to call LiveKit. Defaults to `LIVEKIT_URL` with `http(s)`. Set it to the internal address, such as `http://livekit:7880`, when both run in one Compose stack. |
 | `PLAINCALL_ADDR` | no | Listen address. Default `:8080`. |
 | `PLAINCALL_MAX_PARTICIPANTS` | no | People per room, 2 to 500. Default `20`. A full room tells the next person it is full. |
+| `PLAINCALL_METRICS_ADDR` | no | A second listen address, such as `:9090`, serving Prometheus metrics at `/metrics`. Off by default. Keep it off the public network. See [Monitoring](docs/DEPLOYMENT.md#monitoring). |
 | `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the client address from `X-Forwarded-For`. Default `false`. |
 | `PLAINCALL_BRAND_NAME`, `_NOTICE`, `_ACCENT`, `_LOGO`, `_FAVICON` | no | Present PlainCall under your own name, colour and images. See [Branding](docs/DEPLOYMENT.md#branding). |
 
@@ -90,7 +91,8 @@ The web app is the only intended client.
 | `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also receive this list as a data message on the `plaincall.knocks` topic whenever it changes. |
 | `POST /api/rooms/{room}/knocks/{id}` | `{"admit": true}` or `false` | Lets the person in or turns them away. Needs a key. |
 | `POST /api/livekit/webhook` | LiveKit event | Receives LiveKit's signed webhooks. Anything not signed with the LiveKit API secret is refused. |
-| `GET /healthz` | | `ok` |
+| `GET /healthz` | | `ok` while the process runs. The container health check uses it. |
+| `GET /readyz` | | `ok`, or `503 not ready` when LiveKit's API does not answer. |
 
 A participant's role travels inside the signed LiveKit token as the `role` attribute, so it cannot be changed by the browser.
 
@@ -107,6 +109,18 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 - **Calls are encrypted between each browser and the media server, not end to end.** The server operator can technically see media.
 - **Screen-share audio** works in Chrome, Edge and other Chromium browsers when sharing a browser tab (and on Windows or ChromeOS, the whole system). Firefox and Safari share video only. Phones cannot share their screens from a browser.
 
+## What PlainCall is not
+
+These are deliberate, to keep it small and private:
+
+- **No recording, transcripts or AI summaries.** Nothing about a call outlives it.
+- **No accounts, directory or scheduling.** A room is a name; a host is whoever holds a key.
+- **No end-to-end encryption, for now.** Media is encrypted between each browser and your media server, which you run.
+- **No dial-in, federation or calls to other systems.**
+- **One PlainCall per LiveKit.** It keeps room state in memory, derived from LiveKit, so it does not run as several copies behind a load balancer.
+
+[docs/SECURITY.md](docs/SECURITY.md) explains who can see what.
+
 ## Repository layout
 
 ```
@@ -116,10 +130,11 @@ internal/rtc/      LiveKit access tokens, room management and webhooks
 internal/rooms/    what PlainCall remembers about rooms: locks, removals, requests to join
 internal/server/   HTTP handlers, security headers, static files
 internal/ratelimit small fixed-window rate limiter
+internal/metrics   counters and histograms in the Prometheus text format
 web/               the browser app (TypeScript, Vite) and its embedding
 deploy/            Docker Compose files and LiveKit settings
 e2e/               browser tests (Playwright)
-docs/              deployment guide and test notes
+docs/              deployment guide, security notes and test notes
 ```
 
 The front end is plain TypeScript with no framework. Its only runtime dependencies are `livekit-client` and the `lucide` icon set.

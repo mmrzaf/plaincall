@@ -20,6 +20,8 @@ services:
       PLAINCALL_BRAND_ACCENT: ${PLAINCALL_BRAND_ACCENT:-}
       PLAINCALL_BRAND_LOGO: ${PLAINCALL_BRAND_LOGO:-}
       PLAINCALL_BRAND_FAVICON: ${PLAINCALL_BRAND_FAVICON:-}
+      # Off unless set, such as :9090. Reachable only on the internal network.
+      PLAINCALL_METRICS_ADDR: ${PLAINCALL_METRICS_ADDR:-}
     volumes:
       # Branding images, read once at startup. See docs/DEPLOYMENT.md.
       - ${PLAINCALL_BRAND_DIR:-./brand}:/run/brand:ro
@@ -65,6 +67,10 @@ services:
       # Media. These go straight to LiveKit, not through Traefik.
       - "7881:7881/tcp"
       - "7882:7882/udp"
+    # LiveKit keeps no files and binds only unprivileged ports.
+    read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:

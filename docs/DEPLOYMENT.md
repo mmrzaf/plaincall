@@ -93,6 +93,23 @@ docker compose logs -f livekit
 
 PlainCall writes one JSON line per request and per moderation action. They contain room names, client addresses and the label of the key that was used. They never contain keys, access tokens, display names or media. Room names are part of every page address, so proxy and CDN access logs contain them too.
 
+## Monitoring
+
+`GET /healthz` answers `ok` while the process runs; the container health check uses it. `GET /readyz` answers `ok` only when LiveKit's API answers too, and `503 not ready` otherwise. Use it after a deploy, or in an uptime monitor. It checks LiveKit at most once every five seconds, and logs the reason when it fails.
+
+Set `PLAINCALL_METRICS_ADDR=:9090` in `.env` to serve Prometheus metrics at `http://plaincall:9090/metrics` inside the Compose network. Do not publish that port: the numbers describe how the installation is used. They are:
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `plaincall_http_requests_total` | `route`, `status` | Requests answered. `route` is the route pattern, such as `POST /api/join`, never a room name. |
+| `plaincall_http_request_duration_seconds` | `route` | Time to answer. Waiting guests' join requests are held for up to 25 seconds and count in full. |
+| `plaincall_join_tokens_issued_total` | `role` | People let into calls, as `member` or `guest`. |
+| `plaincall_livekit_requests_total` | `method`, `outcome` | Calls to LiveKit's API: `ok`, `not_found` or `error`. |
+| `plaincall_livekit_request_duration_seconds` | `method` | Time LiveKit's API takes to answer. |
+| `plaincall_livekit_up` | | `1` when the last readiness check reached LiveKit, `0` when it did not. |
+
+Rising `401` and `403` counts on `POST /api/join` mean wrong keys or refused guests; `429` means the rate limit; `error` outcomes from LiveKit mean PlainCall cannot manage rooms. LiveKit can export its own metrics too, with `prometheus_port` in `livekit.yaml`.
+
 ## Sizing
 
 Capacity is set by the server's network bandwidth and CPU, not by PlainCall. Each participant sends one video stream and receives everyone else's, so traffic grows quickly with room size. LiveKit lowers quality automatically when links are constrained.
