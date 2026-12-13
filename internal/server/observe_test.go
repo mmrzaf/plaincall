@@ -55,6 +55,7 @@ func TestMetricsCountRequestsByRouteNotByRoom(t *testing.T) {
 		`plaincall_livekit_requests_total{method="ListParticipants",outcome="ok"} 1`,
 		`plaincall_livekit_requests_total{method="RemoveParticipant",outcome="not_found"} 1`,
 		`plaincall_http_request_duration_seconds_count{route="POST /api/join"} 1`,
+		`plaincall_livekit_up 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics lack %s", want)

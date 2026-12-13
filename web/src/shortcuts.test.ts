@@ -35,6 +35,8 @@ describe('shortcutFor', () => {
 
   it('lets Space press a focused button instead of talking', () => {
     expect(shortcutFor(press(' ', { target: { tagName: 'BUTTON' } }))).toBeUndefined();
+    expect(shortcutFor(press(' ', { target: { tagName: 'INPUT', type: 'checkbox' } }))).toBeUndefined();
+    expect(shortcutFor(press('m', { target: { tagName: 'INPUT', type: 'checkbox' } }))).toBe('microphone');
     expect(shortcutFor(press('m', { target: { tagName: 'BUTTON' } }))).toBe('microphone');
   });
 });

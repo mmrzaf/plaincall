@@ -51,7 +51,7 @@ The browser keeps a few things in local storage, and sends none of them anywhere
 
 ## Operations
 
-- `/healthz`, `/readyz` and `/metrics` reveal no room names, people, versions or internal addresses. `/metrics` is served only on `PLAINCALL_METRICS_ADDR`, which should stay inside your network.
+- `/healthz`, `/readyz` and `/metrics` reveal no room names, people, versions or internal addresses. `/metrics` is served only on `PLAINCALL_METRICS_ADDR`. In the Compose setup that port is not published, but other containers on the `proxy` network can reach it.
 - Both containers run read-only with all Linux capabilities dropped and `no-new-privileges`.
 
 ## Reporting a problem

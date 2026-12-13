@@ -72,7 +72,9 @@ func (s *Server) ObserveLiveKit(method string, took time.Duration, err error) {
 // public one: the numbers describe how the installation is used.
 func (s *Server) MetricsHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		// Keeps plaincall_livekit_up current even when nothing probes /readyz.
+		_ = s.ready(r.Context())
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		s.metrics.registry.WriteText(w)
 	})

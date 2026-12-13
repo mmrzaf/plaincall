@@ -36,7 +36,8 @@ export function shortcutFor(press: KeyPress): ShortcutAction | undefined {
   const tag = press.target?.tagName?.toLowerCase() ?? '';
   if (press.target?.isContentEditable || tag === 'textarea' || tag === 'select') return undefined;
   if (tag === 'input' && press.target?.type !== 'checkbox') return undefined;
-  if (press.key === ' ') return tag === 'button' || tag === 'a' || tag === 'summary' ? undefined : 'talk';
+  // Space belongs to whatever control has focus: a button, link, summary or checkbox.
+  if (press.key === ' ') return ['button', 'a', 'summary', 'input'].includes(tag) ? undefined : 'talk';
   switch (press.key.toLowerCase()) {
     case 'm':
       return 'microphone';

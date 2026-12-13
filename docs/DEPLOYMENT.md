@@ -97,7 +97,7 @@ PlainCall writes one JSON line per request and per moderation action. They conta
 
 `GET /healthz` answers `ok` while the process runs; the container health check uses it. `GET /readyz` answers `ok` only when LiveKit's API answers too, and `503 not ready` otherwise. Use it after a deploy, or in an uptime monitor. It checks LiveKit at most once every five seconds, and logs the reason when it fails.
 
-Set `PLAINCALL_METRICS_ADDR=:9090` in `.env` to serve Prometheus metrics at `http://plaincall:9090/metrics` inside the Compose network. Do not publish that port: the numbers describe how the installation is used. They are:
+Set `PLAINCALL_METRICS_ADDR=:9090` in `.env` to serve Prometheus metrics at `http://plaincall:9090/metrics`. The port is not published and Traefik does not route it, but every container on the `internal` and `proxy` networks can reach it, so scrape it from there and do not publish it: the numbers describe how the installation is used. Each scrape also checks LiveKit, at most once every five seconds. They are:
 
 | Metric | Labels | Meaning |
 | --- | --- | --- |

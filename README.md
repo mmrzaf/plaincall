@@ -115,7 +115,6 @@ These are deliberate, to keep it small and private:
 
 - **No recording, transcripts or AI summaries.** Nothing about a call outlives it.
 - **No accounts, directory or scheduling.** A room is a name; a host is whoever holds a key.
-- **No end-to-end encryption, for now.** Media is encrypted between each browser and your media server, which you run.
 - **No dial-in, federation or calls to other systems.**
 - **One PlainCall per LiveKit.** It keeps room state in memory, derived from LiveKit, so it does not run as several copies behind a load balancer.
 
