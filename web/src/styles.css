@@ -777,6 +777,11 @@ video {
   color: var(--warn);
 }
 
+.badge.hand {
+  background: var(--warn);
+  color: #000;
+}
+
 /* While something is shared, people move to a rail beside (or below) it. */
 .stage.sharing .grid {
   flex: 0 0 236px;
@@ -1061,6 +1066,11 @@ video {
 .muted-mic {
   display: grid;
   color: var(--muted);
+}
+
+.hand-mark {
+  display: grid;
+  color: var(--warn);
 }
 
 .banner,

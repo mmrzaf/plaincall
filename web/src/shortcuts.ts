@@ -1,10 +1,11 @@
 /** What a key press in a call asks for. */
-export type ShortcutAction = 'microphone' | 'camera' | 'chat' | 'people' | 'help' | 'talk';
+export type ShortcutAction = 'microphone' | 'camera' | 'hand' | 'chat' | 'people' | 'help' | 'talk';
 
 export const SHORTCUTS: readonly { keys: string; action: ShortcutAction; label: string }[] = [
   { keys: 'M', action: 'microphone', label: 'Mute or unmute' },
   { keys: 'V', action: 'camera', label: 'Start or stop video' },
   { keys: 'Space', action: 'talk', label: 'Hold to talk while muted' },
+  { keys: 'H', action: 'hand', label: 'Raise or lower your hand' },
   { keys: 'C', action: 'chat', label: 'Open or close chat' },
   { keys: 'P', action: 'people', label: 'Open or close people' },
   { keys: '?', action: 'help', label: 'Show these shortcuts' },
@@ -41,6 +42,8 @@ export function shortcutFor(press: KeyPress): ShortcutAction | undefined {
       return 'microphone';
     case 'v':
       return 'camera';
+    case 'h':
+      return 'hand';
     case 'c':
       return 'chat';
     case 'p':

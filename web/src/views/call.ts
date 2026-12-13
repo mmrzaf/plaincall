@@ -48,6 +48,7 @@ import {
 } from '../media';
 import { brand } from '../brand';
 import { roomUrl } from '../rooms';
+import { HAND_TOPIC, Hands, decodeHand, encodeHand, type HandMessage } from '../hands';
 import { SHORTCUTS, keysFor, shortcutFor } from '../shortcuts';
 import { watchMutedSpeech } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
@@ -108,6 +109,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let frame = 0;
   let toastTimer: number | undefined;
   let wakeLock: WakeLockSentinel | undefined;
+  const hands = new Hands();
   let knocks: Knock[] = [];
   let knockVersion = -1;
   let switching = false;
@@ -166,6 +168,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const micButton = control();
   const cameraButton = control();
   const shareButton = control();
+  const handButton = control();
   const chatButton = control();
   const peopleButton = control();
   const settingsButton = control();
@@ -180,6 +183,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       answer: (knock, admit) => void answer(knock, admit),
       remove: (participant) => void removeFromCall(participant),
       mute: (participant) => void muteInCall(participant),
+      lowerHand: (participant) => void sendHand({ raised: false, identity: participant.identity }),
       muteGuests: () => void muteEveryGuest(),
       toggleLock: () => void toggleLock(),
       end: () => void endForEveryone(),
@@ -224,7 +228,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       connectionBanner,
       audioBanner,
       toastEl,
-      h('footer', { class: 'controls' }, micButton, cameraButton, shareButton, chatButton, peopleButton, settingsButton, leaveButton),
+      h('footer', { class: 'controls' }, micButton, cameraButton, shareButton, handButton, chatButton, peopleButton, settingsButton, leaveButton),
       audioSink,
       announcer,
     ),
@@ -253,12 +257,13 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   function render(): void {
     if (pinned && pinned !== local.identity && !room.remoteParticipants.has(pinned)) pinned = undefined; // they left
-    stage.update(room, { mirrorSelf: mirror, pinned });
+    hands.keepOnly(new Set([local.identity, ...room.remoteParticipants.keys()]));
+    stage.update(room, { mirrorSelf: mirror, pinned, hands });
     const locked = isLocked();
     lockBadge.hidden = !locked;
     saverBadge.hidden = dataSaver === 'off';
     setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
-    people.update(room, locked, memberBusy, knocks);
+    people.update(room, locked, memberBusy, knocks, hands);
     watchWhileMuted();
     noticeDeviceChange('microphone', Track.Source.Microphone);
     noticeDeviceChange('camera', Track.Source.Camera);
@@ -285,6 +290,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       active: sharing,
     });
     shareModeField.hidden = !sharing;
+    const handUp = hands.has(local.identity);
+    setControl(handButton, { icon: 'hand', label: handUp ? 'Lower hand' : 'Raise hand', active: handUp, shortcut: keysFor('hand') });
     setControl(chatButton, {
       icon: 'message',
       label: 'Chat',
@@ -478,6 +485,36 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     mutedWatch = undefined;
   }
 
+  // ---- Raised hands -------------------------------------------------------
+
+  async function toggleHand(): Promise<void> {
+    await sendHand({ raised: !hands.has(local.identity) });
+  }
+
+  /** Tells the room about a hand, this person's own or, for a host, someone else's. */
+  async function sendHand(message: HandMessage, to?: string[]): Promise<void> {
+    try {
+      await local.publishData(encodeHand(message), { reliable: true, topic: HAND_TOPIC, destinationIdentities: to });
+    } catch {
+      toast('Your hand could not be shown to the others.', 'error');
+      return;
+    }
+    if (!to) receiveHand(message, local);
+  }
+
+  function receiveHand(message: HandMessage, from: Participant): void {
+    const changed = hands.apply(message, { identity: from.identity, host: from.attributes['role'] === 'member' });
+    if (!changed) return;
+    const who = changed === local.identity ? undefined : room.remoteParticipants.get(changed);
+    if (message.raised && who) {
+      announce(`${displayName(who)} raised a hand`);
+      if (isMember) toast(`${displayName(who)} raised a hand.`);
+    } else if (!message.raised && changed === local.identity && from !== local) {
+      toast('A host lowered your hand.');
+    }
+    schedule();
+  }
+
   async function copyLink(): Promise<void> {
     const url = roomUrl(init.room);
     try {
@@ -598,6 +635,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   micButton.addEventListener('click', () => void toggleMicrophone());
   cameraButton.addEventListener('click', () => void toggleCamera());
   shareButton.addEventListener('click', () => void toggleShare());
+  handButton.addEventListener('click', () => void toggleHand());
   chatButton.addEventListener('click', () => openPanel('chat'));
   peopleButton.addEventListener('click', () => openPanel('people'));
   settingsButton.addEventListener('click', () => openPanel('settings'));
@@ -637,6 +675,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       case 'camera':
         if (dataSaver !== 'audio') void toggleCamera();
         break;
+      case 'hand':
+        void toggleHand();
+        break;
       case 'chat':
       case 'people':
         openPanel(action);
@@ -672,6 +713,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   room
     .on(RoomEvent.ParticipantConnected, (participant: Participant) => {
       announce(`${displayName(participant)} joined`);
+      // Newcomers learn about hands already up from their owners.
+      if (hands.has(local.identity)) void sendHand({ raised: true }, [participant.identity]);
       schedule();
     })
     .on(RoomEvent.ParticipantDisconnected, (participant: Participant) => {
@@ -702,7 +745,13 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         return;
       }
       // Only messages from a person in the room count. LiveKit sets who sent it.
-      if (topic !== CHAT_TOPIC || !participant) return;
+      if (!participant) return;
+      if (topic === HAND_TOPIC) {
+        const hand = decodeHand(payload);
+        if (hand) receiveHand(hand, participant);
+        return;
+      }
+      if (topic !== CHAT_TOPIC) return;
       const text = decodeChat(payload);
       if (text === null) return;
       chat.add(message(participant, text, false));
@@ -789,6 +838,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         rejoining = false;
         await restoreMedia();
         if (isMember) void listKnocks(init.room, init.key).then(showKnocks).catch(() => undefined);
+        if (hands.has(local.identity)) void sendHand({ raised: true });
         schedule();
         return;
       } catch (error) {

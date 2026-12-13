@@ -24,6 +24,8 @@ export interface StageState {
   mirrorSelf: boolean;
   /** The person shown large by this viewer, if any. */
   pinned?: string;
+  /** Whoever has a hand up. */
+  hands: { has(identity: string): boolean };
 }
 
 /**
@@ -58,7 +60,7 @@ export class Stage {
     participants.forEach((participant, index) => {
       const tile = cameraTiles[index] as Tile;
       const local = participant === room.localParticipant;
-      this.updateCamera(tile, participant, local, local && state.mirrorSelf);
+      this.updateCamera(tile, participant, local, local && state.mirrorSelf, state.hands.has(participant.identity));
       const pinned = participant.identity === state.pinned;
       tile.el.classList.toggle('pinned', pinned);
       if (tile.pin) {
@@ -75,7 +77,7 @@ export class Stage {
     featured.forEach((participant, index) => {
       const tile = pinnedTiles[index] as Tile;
       const local = participant === room.localParticipant;
-      this.updateCamera(tile, participant, local, local && state.mirrorSelf);
+      this.updateCamera(tile, participant, local, local && state.mirrorSelf, state.hands.has(participant.identity));
       tile.pin?.setAttribute('aria-label', `Unpin ${displayName(participant)}`);
     });
 
@@ -107,7 +109,7 @@ export class Stage {
     this.grid.style.setProperty('--tile-h', `${layout.tileHeight}px`);
   }
 
-  private updateCamera(tile: Tile, participant: Participant, local: boolean, mirror: boolean): void {
+  private updateCamera(tile: Tile, participant: Participant, local: boolean, mirror: boolean, hand: boolean): void {
     const publication = participant.getTrackPublication(Track.Source.Camera);
     setVideo(tile, publication && !publication.isMuted ? publication.track : undefined);
     tile.video.classList.toggle('mirror', mirror);
@@ -120,6 +122,7 @@ export class Stage {
     const quality = participant.connectionQuality;
     tile.badges.replaceChildren(
       ...[
+        hand ? badge('hand', 'Hand raised', 'hand') : null,
         participant.attributes['role'] === 'member' ? badge('crown', 'Host') : null,
         participant.isMicrophoneEnabled ? null : badge('micOff', 'Muted'),
         quality === 'poor' || quality === 'lost' ? badge('signalLow', 'Poor connection', 'warn') : null,
@@ -180,7 +183,7 @@ function screenTrack(participant: Participant): Track | undefined {
   return publication && !publication.isMuted ? publication.track : undefined;
 }
 
-function badge(name: 'crown' | 'micOff' | 'signalLow', title: string, kind = ''): HTMLElement {
+function badge(name: 'crown' | 'hand' | 'micOff' | 'signalLow', title: string, kind = ''): HTMLElement {
   return h('span', { class: `badge ${kind}`.trim(), title }, icon(name, 14));
 }
 

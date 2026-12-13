@@ -7,6 +7,7 @@ import { displayName, initials } from './tiles';
 import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
 import { supportsAudioOutputSelection } from '../devices';
 import { DATA_SAVER_LEVELS, isDataSaver, type DataSaver } from '../media';
+import type { Hands } from '../hands';
 
 /** A side panel with a title and a close button. */
 export class Panel {
@@ -40,6 +41,7 @@ export interface PeopleActions {
   answer(knock: Knock, admit: boolean): void;
   remove(participant: Participant): void;
   mute(participant: Participant): void;
+  lowerHand(participant: Participant): void;
   muteGuests(): void;
   toggleLock(): void;
   end(): void;
@@ -86,7 +88,7 @@ export class PeoplePanel {
     }
   }
 
-  update(room: Room, locked: boolean, busy: boolean, knocks: Knock[]): void {
+  update(room: Room, locked: boolean, busy: boolean, knocks: Knock[], hands: Hands): void {
     this.showKnocks(knocks);
     if (this.isMember) {
       this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
@@ -98,7 +100,10 @@ export class PeoplePanel {
 
     // Rows live as long as the person is in the call and change in place, so
     // keyboard focus on a row's buttons survives every update.
-    const participants = [room.localParticipant, ...room.remoteParticipants.values()];
+    // Raised hands first, in the order they went up.
+    const raised = hands.order();
+    const rank = (p: Participant): number => (raised.includes(p.identity) ? raised.indexOf(p.identity) : raised.length);
+    const participants = [room.localParticipant, ...room.remoteParticipants.values()].sort((a, b) => rank(a) - rank(b));
     const present = new Set(participants.map((p) => p.identity));
     for (const [identity, row] of this.rows) {
       if (!present.has(identity)) {
@@ -112,7 +117,7 @@ export class PeoplePanel {
         row = new PersonRow(participant, participant === room.localParticipant, this.isMember, this.actions);
         this.rows.set(participant.identity, row);
       }
-      row.update(participant, busy);
+      row.update(participant, busy, hands.has(participant.identity));
       // Move a row only when it is out of place: moving the focused row would blur it.
       const at = this.list.children[index];
       if (at !== row.el) this.list.insertBefore(row.el, at ?? null);
@@ -154,7 +159,9 @@ class PersonRow {
   private readonly avatar = h('span', { class: 'avatar small', 'aria-hidden': 'true' });
   private readonly name = h('span', { class: 'person-label' });
   private readonly host = h('span', { class: 'chip', hidden: true }, 'Host');
+  private readonly handMark = h('span', { class: 'hand-mark', title: 'Hand raised', hidden: true }, icon('hand', 16));
   private readonly mutedMark = h('span', { class: 'muted-mic', title: 'Muted', hidden: true }, icon('micOff', 16));
+  private readonly lowerButton: HTMLButtonElement | null;
   private readonly muteButton: HTMLButtonElement | null;
   private readonly removeButton: HTMLButtonElement | null;
 
@@ -168,6 +175,9 @@ class PersonRow {
     this.muteButton = canModerate
       ? h('button', { class: 'icon-btn', type: 'button', title: 'Mute microphone', onclick: () => actions.mute(participant) }, icon('micOff', 18))
       : null;
+    this.lowerButton = canModerate
+      ? h('button', { class: 'icon-btn', type: 'button', title: 'Lower hand', hidden: true, onclick: () => actions.lowerHand(participant) }, icon('hand', 18))
+      : null;
     this.removeButton = canModerate
       ? h('button', { class: 'icon-btn danger', type: 'button', title: 'Remove from call', onclick: () => actions.remove(participant) }, icon('userX', 18))
       : null;
@@ -176,17 +186,25 @@ class PersonRow {
       { class: 'person' },
       this.avatar,
       h('span', { class: 'person-name' }, this.name, this.host),
+      this.handMark,
       this.mutedMark,
+      this.lowerButton,
       this.muteButton,
       this.removeButton,
     );
   }
 
-  update(participant: Participant, busy: boolean): void {
+  update(participant: Participant, busy: boolean, hand: boolean): void {
     const name = displayName(participant);
     setText(this.avatar, initials(name));
     setText(this.name, this.local ? `${name} (you)` : name);
     this.host.hidden = participant.attributes['role'] !== 'member';
+    this.handMark.hidden = !hand;
+    if (this.lowerButton) {
+      if (!hand && document.activeElement === this.lowerButton) this.removeButton?.focus();
+      this.lowerButton.hidden = !hand;
+      this.lowerButton.setAttribute('aria-label', `Lower ${name}'s hand`);
+    }
     const micOn = participant.isMicrophoneEnabled;
     this.mutedMark.hidden = micOn;
     if (this.muteButton) {

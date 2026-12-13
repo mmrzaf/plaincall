@@ -76,3 +76,31 @@ test('keyboard focus in the People panel survives other people coming, going and
   await host.context.close();
   await guest.context.close();
 });
+
+test('a guest raises a hand, everyone sees it, and a host lowers it', async ({ browser }) => {
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: noMedia });
+  const guest = await newUser(browser, { preferences: noMedia });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+
+  await guest.page.keyboard.press('h');
+  await expect(guest.page.getByRole('button', { name: 'Lower hand' })).toBeVisible();
+  await expect(tile(host.page, 'Gus').locator('.badge.hand')).toBeVisible();
+  await expect(host.page.getByText('Gus raised a hand.')).toBeVisible();
+
+  // Someone who joins later sees the hand too.
+  const late = await newUser(browser, { preferences: noMedia });
+  await joinCall(late.page, room, 'Lea', { count: 3 });
+  await expect(tile(late.page, 'Gus').locator('.badge.hand')).toBeVisible();
+
+  // Raised hands come first in the People list, and a host can lower one.
+  await openPeople(host.page);
+  await expect(host.page.locator('aside[aria-label="People"] .person').first()).toContainText('Gus');
+  await host.page.getByRole('button', { name: "Lower Gus's hand" }).click();
+  await expect(guest.page.getByText('A host lowered your hand.')).toBeVisible();
+  await expect(guest.page.getByRole('button', { name: 'Raise hand' })).toBeVisible();
+  await expect(tile(late.page, 'Gus').locator('.badge.hand')).toHaveCount(0);
+
+  for (const u of [host, guest, late]) await u.context.close();
+});

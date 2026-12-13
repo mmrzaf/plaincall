@@ -16,6 +16,7 @@ describe('shortcutFor', () => {
     expect(shortcutFor(press('m'))).toBe('microphone');
     expect(shortcutFor(press('M'))).toBe('microphone');
     expect(shortcutFor(press('v'))).toBe('camera');
+    expect(shortcutFor(press('h'))).toBe('hand');
     expect(shortcutFor(press('c'))).toBe('chat');
     expect(shortcutFor(press('p'))).toBe('people');
     expect(shortcutFor(press('?'))).toBe('help');

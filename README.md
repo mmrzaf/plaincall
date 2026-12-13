@@ -28,6 +28,8 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages.
 
+**Raise hand** puts a hand on your tile and moves you to the top of the People list; a host can lower it. **Keyboard shortcuts:** M mutes, V toggles video, H raises a hand, C and P open chat and people, holding Space talks while muted, and ? lists them.
+
 **Pinning** shows one person large for the viewer who pinned them. It changes nothing for anyone else.
 
 **Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. If every host leaves, guests already in the call stay until they leave or a host ends it.
