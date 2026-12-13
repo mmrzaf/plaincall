@@ -1,20 +1,23 @@
 :root {
   color-scheme: dark;
-  --bg: #0f1115;
-  --panel: #171a21;
-  --panel-2: #202530;
-  --border: #2c3340;
-  --text: #eceff4;
-  --muted: #98a2b3;
+  /* Warm neutrals: easier on the eyes in a long call than blue-grey. */
+  --bg: #131210;
+  --panel: #1c1a17;
+  --panel-2: #262420;
+  --panel-3: #2f2c27;
+  --border: #36332d;
+  --text: #f3f0ea;
+  --muted: #a9a297;
   --accent: #2563eb;
   --accent-fg: #ffffff;
   /* The accent lightened to read as text on the page (internal/config/brand.go). */
-  --accent-text: #3f76ed;
+  --accent-text: #4a7eee;
   --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
   --danger: #e5484d;
   --success: #30a46c;
   --warn: #f5a524;
-  --radius: 12px;
+  --radius: 14px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --gap: 10px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif;
   font-size: 16px;
@@ -121,8 +124,8 @@ video {
 }
 
 .btn:hover:not(:disabled) {
-  border-color: #3b4456;
-  background: #283040;
+  border-color: #4a463e;
+  background: var(--panel-3);
 }
 
 .btn:disabled {
@@ -137,7 +140,7 @@ video {
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: #5a91ff;
+  background: color-mix(in srgb, var(--accent) 86%, white);
 }
 
 .btn.danger {
@@ -204,7 +207,7 @@ video {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(20, 22, 28, 0.78);
+  background: rgba(19, 18, 16, 0.78);
   color: #fff;
   cursor: pointer;
 }
@@ -775,15 +778,18 @@ video {
   place-items: center;
 }
 
+/* Hidden by opacity, not display: LiveKit pauses video it sees as zero-sized. */
 .tile-media video {
-  display: none;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
 }
 
 .tile-media.has-video video {
-  display: block;
+  opacity: 1;
 }
 
 .tile-media.has-video .avatar {
@@ -898,13 +904,19 @@ video {
   }
 }
 
+/* The controls float as one pill under the stage. */
 .controls {
   display: flex;
+  align-self: center;
   justify-content: center;
-  gap: 8px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  margin: 0 8px calc(10px + env(safe-area-inset-bottom));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
   background: var(--panel);
+  box-shadow: var(--shadow);
 }
 
 .control {
@@ -925,7 +937,7 @@ video {
 }
 
 .control:hover:not(:disabled) {
-  background: var(--panel-2);
+  background: var(--panel-3);
 }
 
 .control:disabled {
@@ -942,6 +954,7 @@ video {
 }
 
 .control.leave {
+  margin-left: 6px;
   background: var(--danger);
   color: #fff;
 }
@@ -1192,7 +1205,7 @@ video {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #2a3140;
+  background: var(--panel-3);
   color: var(--text);
 }
 
@@ -1254,17 +1267,28 @@ video {
 }
 
 @media (max-width: 640px) {
+  /* Every control stays one tap away: icons only, sharing the width. */
+  .controls {
+    align-self: stretch;
+    gap: 2px;
+    padding: 4px;
+  }
+
   .control {
-    min-width: 52px;
-    padding: 8px;
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    max-width: 64px;
+    min-height: 48px;
+    padding: 8px 2px;
+  }
+
+  .control.leave {
+    margin-left: 2px;
   }
 
   .control-label {
     display: none;
-  }
-
-  .controls {
-    gap: 4px;
   }
 
   .count {
@@ -1325,7 +1349,11 @@ kbd {
 /* ---- Recent rooms on the start page ---------------------------------------- */
 
 .recent {
+  justify-self: stretch;
+  width: 100%;
   margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
   text-align: left;
 }
 
@@ -1398,3 +1426,4 @@ kbd {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+

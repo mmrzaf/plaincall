@@ -215,6 +215,12 @@ function createTile(identity: string, className: string, onPin?: (identity: stri
       )
     : undefined;
   const media = h('div', { class: 'tile-media' }, video, avatar, pin);
+  // The avatar stays until a picture arrives, so a tile is never a black box.
+  const showPicture = (): void => {
+    media.classList.toggle('has-video', video.srcObject !== null && video.readyState >= 2);
+  };
+  video.addEventListener('loadeddata', showPicture);
+  video.addEventListener('emptied', showPicture);
   const label = h('span', { class: 'tile-name' });
   const badges = h('span', { class: 'tile-badges' });
   const el = h('article', { class: className }, media, h('div', { class: 'tile-bar' }, label, badges));
@@ -228,7 +234,7 @@ function setVideo(tile: Tile, track: Track | undefined): void {
     tile.track = track;
     track?.attach(tile.video);
   }
-  tile.media.classList.toggle('has-video', track !== undefined);
+  tile.media.classList.toggle('has-video', track !== undefined && tile.video.readyState >= 2);
 }
 
 function screenTrack(participant: Participant): Track | undefined {

@@ -76,7 +76,7 @@ PlainCall can carry your name, colour and logo. Every setting is optional and go
 | --- | --- |
 | `PLAINCALL_BRAND_NAME` | Name in page titles, the start page and the join page header, up to 40 characters. Default `PlainCall`. |
 | `PLAINCALL_BRAND_NOTICE` | One line of plain text on the start and join pages, up to 300 characters, such as who the calls are for or where to get help. |
-| `PLAINCALL_BRAND_ACCENT` | Accent colour as `#rrggbb`, for buttons, focus rings and highlights. It must reach 3:1 contrast against the dark page so focus stays visible. Button text turns black or white to stay readable, and accent-coloured text is lightened where it needs to be. |
+| `PLAINCALL_BRAND_ACCENT` | Accent colour as `#rrggbb`, for buttons, focus rings and highlights. It must reach 3:1 contrast against the dark panels so focus stays visible. Button text turns black or white to stay readable, and accent-coloured text is lightened where it needs to be. |
 | `PLAINCALL_BRAND_LOGO` | Path to a logo (up to 256 KB), shown on the start page and in the join page header. |
 | `PLAINCALL_BRAND_FAVICON` | Path to a favicon (up to 128 KB). |
 

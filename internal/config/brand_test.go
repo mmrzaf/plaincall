@@ -26,10 +26,10 @@ func TestBrandDefaults(t *testing.T) {
 		t.Errorf("brand = %+v", b)
 	}
 	// web/src/styles.css carries the same default; keep them in step.
-	if b.AccentText != "#3f76ed" {
+	if b.AccentText != "#4a7eee" {
 		t.Errorf("AccentText = %s", b.AccentText)
 	}
-	if got := contrast(relativeLuminance(b.AccentText), relativeLuminance(background)); got < minTextOnPage {
+	if got := contrast(relativeLuminance(b.AccentText), relativeLuminance(surface)); got < minTextOnPage {
 		t.Errorf("accent text contrast = %.2f", got)
 	}
 }

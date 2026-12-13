@@ -34,7 +34,7 @@ func TestDefaultBrandPage(t *testing.T) {
 		}
 	}
 	css := h.do(http.MethodGet, "/brand/theme.css", "").Body.String()
-	if css != ":root{--accent:#2563eb;--accent-fg:#ffffff;--accent-text:#3f76ed}\n" {
+	if css != ":root{--accent:#2563eb;--accent-fg:#ffffff;--accent-text:#4a7eee}\n" {
 		t.Errorf("theme = %q", css)
 	}
 	if rec := h.do(http.MethodGet, "/brand/logo", ""); rec.Code != http.StatusNotFound {

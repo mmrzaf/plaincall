@@ -46,9 +46,11 @@ const (
 	maxBrandNotice     = 300
 	maxLogoBytes       = 256 * 1024
 	maxFaviconBytes    = 128 * 1024
-	// background is the app's page colour (web/src/styles.css). An accent
-	// must stand out against it, because it also draws focus rings.
-	background      = "#0f1115"
+	// surface is the lightest colour the accent is drawn on: cards and
+	// panels (--panel in web/src/styles.css). The accent must stand out
+	// against it, because it also draws focus rings, and accent text must
+	// read on it.
+	surface         = "#1c1a17"
 	minAccentOnPage = 3.0
 	minTextOnPage   = 4.5
 )
@@ -172,8 +174,8 @@ func accentForeground(accent string) (string, error) {
 		return "", errors.New("must be a #rrggbb colour")
 	}
 	luminance := relativeLuminance(accent)
-	if contrast(luminance, relativeLuminance(background)) < minAccentOnPage {
-		return "", fmt.Errorf("too dark: it needs at least %.0f:1 contrast against the page colour %s", minAccentOnPage, background)
+	if contrast(luminance, relativeLuminance(surface)) < minAccentOnPage {
+		return "", fmt.Errorf("too dark: it needs at least %.0f:1 contrast against the panel colour %s", minAccentOnPage, surface)
 	}
 	if contrast(1, luminance) >= contrast(luminance, 0) {
 		return "#ffffff", nil
@@ -184,7 +186,7 @@ func accentForeground(accent string) (string, error) {
 // textOnPage mixes the accent towards white until it reads as text on the
 // page, keeping as much of its hue as that allows.
 func textOnPage(accent string) string {
-	page := relativeLuminance(background)
+	page := relativeLuminance(surface)
 	for step := 0; step <= 100; step++ {
 		mixed := mixWithWhite(accent, float64(step)/100)
 		if contrast(relativeLuminance(mixed), page) >= minTextOnPage {
