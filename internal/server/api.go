@@ -29,12 +29,18 @@ type joinRequest struct {
 	// Wait lets a guest's request wait for a host to arrive or answer. The
 	// first request answers at once, so the browser can say what is going on.
 	Wait bool `json:"wait"`
+	// Rejoin is the proof from an earlier join to this room, presented after
+	// the connection broke, to come back as the same participant.
+	Rejoin string `json:"rejoin"`
 }
 
 type joinResponse struct {
 	URL   string   `json:"url"`
 	Token string   `json:"token"`
 	Role  rtc.Role `json:"role"`
+	// Rejoin lets this browser come back as the same participant if its
+	// connection breaks.
+	Rejoin string `json:"rejoin"`
 }
 
 type kickRequest struct {

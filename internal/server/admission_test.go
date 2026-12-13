@@ -240,3 +240,100 @@ func TestRoomFinishedEndsWaits(t *testing.T) {
 	h.webhook(rtc.EventRoomFinished, "standup", rtc.Person{})
 	expectError(t, <-pending, http.StatusConflict, "waiting_for_host")
 }
+
+// rejoinAs joins the way a browser does after its connection broke.
+func (h *harness) rejoinAs(identity string, key ...string) *httptest.ResponseRecorder {
+	body := map[string]string{"room": "standup", "name": "Ada", "rejoin": "rejoin:standup:" + identity + ":guest"}
+	if len(key) > 0 {
+		body["key"] = key[0]
+	}
+	raw, _ := json.Marshal(body)
+	return h.post("/api/join", string(raw))
+}
+
+func TestJoinGivesAProofToRejoinWith(t *testing.T) {
+	h := newHarness(t)
+	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host}})
+	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Ada"}`))
+	identity := h.lk.tokenCalls()[0].identity
+	if got.Rejoin != "rejoin:standup:"+identity+":guest" {
+		t.Errorf("rejoin = %q", got.Rejoin)
+	}
+}
+
+func TestGuestRejoinsLockedRoomWithoutAHost(t *testing.T) {
+	h := newHarness(t)
+	h.lk.setPresence(lockedRoom(host, guest))
+	h.srv.hub.Load("standup", true, []string{host.Identity, guest.Identity})
+	// The host left, and the guest's connection broke.
+	h.lk.setPresence(rtc.Presence{Room: rtc.Room{Locked: true, Participants: 1}, People: []rtc.Person{guest}})
+
+	rec := h.rejoinAs(guest.Identity)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if calls := h.lk.tokenCalls(); len(calls) != 1 || calls[0].identity != guest.Identity || calls[0].role != rtc.RoleGuest {
+		t.Errorf("tokens = %+v, want one for the same guest", calls)
+	}
+	if len(h.lk.sentData()) != 0 {
+		t.Error("a returning guest asked to join")
+	}
+}
+
+func TestRejoinIsNotCountedAgainstAFullRoom(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 2 })
+	h.lk.setPresence(rtc.Presence{Room: rtc.Room{Participants: 2}, MemberPresent: true, People: []rtc.Person{host, guest}})
+	h.srv.hub.Admit("standup", guest.Identity)
+	h.srv.hub.Load("standup", false, []string{host.Identity, guest.Identity})
+	if rec := h.rejoinAs(guest.Identity); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRemovedGuestCannotRejoin(t *testing.T) {
+	h := newHarness(t)
+	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host, guest}})
+	h.post("/api/rooms/standup/kick", `{"identity":"p_guest"}`, "Authorization", bearer(memberKey))
+	expectError(t, h.rejoinAs(guest.Identity), http.StatusForbidden, "removed")
+	if len(h.lk.tokenCalls()) != 0 {
+		t.Error("a removed guest got a token")
+	}
+}
+
+func TestUnknownRejoinGoesThroughAdmission(t *testing.T) {
+	// After a restart nothing is known: the guest asks like anyone else, but
+	// keeps their identity.
+	h := newHarness(t)
+	h.lk.setPresence(lockedRoom(host))
+	expectError(t, h.rejoinAs("p_ada"), http.StatusConflict, "knocking")
+	knocks := h.srv.hub.Pending("standup").Knocks
+	if len(knocks) != 1 {
+		t.Fatalf("knocks = %+v", knocks)
+	}
+	h.srv.hub.Decide("standup", knocks[0].ID, true)
+	rec := h.post("/api/join", `{"room":"standup","name":"Ada","request":"`+knocks[0].ID+`","rejoin":"rejoin:standup:p_ada:guest"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if calls := h.lk.tokenCalls(); len(calls) != 1 || calls[0].identity != "p_ada" {
+		t.Errorf("tokens = %+v", calls)
+	}
+}
+
+func TestMemberRejoinKeepsIdentity(t *testing.T) {
+	h := newHarness(t)
+	if rec := h.rejoinAs("p_hal", memberKey); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if calls := h.lk.tokenCalls(); len(calls) != 1 || calls[0].identity != "p_hal" || calls[0].role != rtc.RoleMember {
+		t.Errorf("tokens = %+v", calls)
+	}
+}
+
+func TestRejoinProofMustMatchTheRoom(t *testing.T) {
+	h := newHarness(t)
+	for _, proof := range []string{"rejoin:other-room:p_ada:guest", "forged"} {
+		rec := h.post("/api/join", `{"room":"standup","name":"Ada","rejoin":"`+proof+`"}`)
+		expectError(t, rec, http.StatusBadRequest, "invalid_rejoin")
+	}
+}

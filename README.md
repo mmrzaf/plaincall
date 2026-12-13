@@ -24,6 +24,8 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Video adapts on its own.** Cameras go out in three sizes, and each viewer receives the one that fits their tile and their connection. Whoever shares their screen says what it is for, and can switch while sharing: *Text and slides* (the default) keeps every pixel sharp at a modest frame rate, *Video and motion* keeps playback smooth. Shared audio goes out in stereo at music quality, without the voice processing a microphone gets. If you talk while muted, PlainCall tells you so. Each viewer can turn on a **data saver** in Settings: *Smaller video* receives cameras at their smallest size and leaves shared screens sharp, *Audio only* stops all video both ways. The browser remembers both choices.
 
+**Dropped connections come back.** LiveKit resumes short drops on its own. When a drop outlasts that, PlainCall joins again as the same person, with the microphone and camera as they were, and keeps trying for five minutes while the network or the server is away. A guest who was let in comes back in without asking, even into a locked room; a removed guest does not.
+
 **Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages.
 
 **Pinning** shows one person large for the viewer who pinned them. It changes nothing for anyone else.
@@ -77,7 +79,7 @@ The web app is the only intended client.
 
 | Endpoint | Body | Result |
 | --- | --- | --- |
-| `POST /api/join` | `{"room", "name", "key"?, "request"?, "wait"?}` | `{"url", "token", "role"}`, or `409 waiting_for_host`, `409 knocking` with `"request"`, `403 denied`, `409 room_full`, `401 invalid_key`. A guest asks again with `"wait": true` (and the `request` id while knocking); the server holds that request for up to 25 seconds until a host arrives or answers. |
+| `POST /api/join` | `{"room", "name", "key"?, "request"?, "wait"?, "rejoin"?}` | `{"url", "token", "role", "rejoin"}`, or `409 waiting_for_host`, `409 knocking` with `"request"`, `403 denied`, `409 room_full`, `401 invalid_key`. A guest asks again with `"wait": true` (and the `request` id while knocking); the server holds that request for up to 25 seconds until a host arrives or answers. `rejoin` is the proof from an earlier answer, valid for 12 hours, to come back as the same participant after a lost connection; a removed guest gets `403 removed`. |
 | `POST /api/rooms/{room}/kick` | `{"identity"}` | Removes a participant. Needs `Authorization: Bearer <key>`. |
 | `POST /api/rooms/{room}/mute` | `{"identity"}` or `{"all": true}` | Mutes one person's microphone, or every guest's. Needs a key. People can unmute themselves. |
 | `POST /api/rooms/{room}/lock` | `{"locked": true}` | Locks or unlocks the room. Needs a key. |

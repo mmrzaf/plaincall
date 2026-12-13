@@ -36,6 +36,8 @@ const (
 // LiveKit is what the server needs from the media server.
 type LiveKit interface {
 	JoinToken(room, identity, name string, role rtc.Role) (string, error)
+	RejoinProof(room, identity string, role rtc.Role) (string, error)
+	ReadRejoin(proof string) (rtc.Rejoin, error)
 	Presence(ctx context.Context, room string) (rtc.Presence, error)
 	People(ctx context.Context, room string) ([]rtc.Person, error)
 	SendData(ctx context.Context, room, topic string, data []byte, to []string) error

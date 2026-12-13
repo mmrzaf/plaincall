@@ -199,6 +199,22 @@ func (h *Hub) Allowed(name, identity string) (allowed, known bool) {
 	return !r.locked || r.admitted[identity], true
 }
 
+// Returning reports what the room knows about a participant who comes back
+// after their connection broke: whether they were let in, and whether they
+// were removed since.
+func (h *Hub) Returning(name, identity string) (admitted, removed bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.rooms[name]
+	if r == nil {
+		return false, false
+	}
+	if until, ok := r.removed[identity]; ok && h.now().Before(until) {
+		return false, true
+	}
+	return r.known && r.admitted[identity], false
+}
+
 // HostArrived wakes everyone waiting for a host in the room.
 func (h *Hub) HostArrived(name string) {
 	h.mu.Lock()

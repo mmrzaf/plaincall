@@ -6,6 +6,8 @@ export interface JoinGrant {
   url: string;
   token: string;
   role: Role;
+  /** Proof to come back as the same participant if the connection breaks. */
+  rejoin: string;
 }
 
 /** An error reported by the server, or a failure to reach it. */
@@ -70,6 +72,8 @@ export interface JoinRequest {
   request?: string;
   /** Lets the server hold the request until a host arrives or answers. */
   wait?: boolean;
+  /** The proof from an earlier grant, to come back as the same participant. */
+  rejoin?: string;
   signal?: AbortSignal;
 }
 
@@ -78,9 +82,9 @@ export interface JoinRequest {
  * "waiting_for_host" or "knocking", and the caller asks again with `wait`,
  * which the server holds until a host arrives or answers.
  */
-export function join({ room, name, key, request: pending, wait, signal }: JoinRequest): Promise<JoinGrant> {
+export function join({ room, name, key, request: pending, wait, rejoin, signal }: JoinRequest): Promise<JoinGrant> {
   return request<JoinGrant>('/api/join', {
-    body: { room, name, key: key || undefined, request: pending, wait },
+    body: { room, name, key: key || undefined, request: pending, wait, rejoin },
     signal,
   });
 }

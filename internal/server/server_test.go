@@ -64,6 +64,20 @@ func (f *fakeLiveKit) JoinToken(room, identity, name string, role rtc.Role) (str
 	return "token-for-" + string(role), nil
 }
 
+// RejoinProof and ReadRejoin use a readable stand-in for the signed proof.
+// The real signature checks are tested in the rtc package.
+func (f *fakeLiveKit) RejoinProof(room, identity string, role rtc.Role) (string, error) {
+	return strings.Join([]string{"rejoin", room, identity, string(role)}, ":"), nil
+}
+
+func (f *fakeLiveKit) ReadRejoin(proof string) (rtc.Rejoin, error) {
+	parts := strings.Split(proof, ":")
+	if len(parts) != 4 || parts[0] != "rejoin" {
+		return rtc.Rejoin{}, rtc.ErrBadRejoin
+	}
+	return rtc.Rejoin{Room: parts[1], Identity: parts[2], Role: rtc.Role(parts[3])}, nil
+}
+
 func (f *fakeLiveKit) Presence(context.Context, string) (rtc.Presence, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

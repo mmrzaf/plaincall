@@ -17,6 +17,7 @@ import {
   ApiError,
   answerKnock,
   endRoom,
+  join,
   listKnocks,
   muteGuests,
   muteParticipant,
@@ -26,7 +27,7 @@ import {
   type Knock,
   type KnockList,
 } from '../api';
-import { describeConnectError, describeEnd } from '../connection';
+import { describeConnectError, describeEnd, rejoinDelay, shouldRejoin, type Explanation } from '../connection';
 import {
   cameraOptions,
   deviceErrorMessage,
@@ -96,6 +97,12 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let knocks: Knock[] = [];
   let knockVersion = -1;
   let mutedWatch: { track: LocalAudioTrack; stop: () => void } | undefined;
+  let rejoinProof = grant.rejoin;
+  let rejoining = false;
+  // What to bring back after rejoining: the microphone and camera as they were.
+  let micWanted = init.micOn;
+  let cameraWanted = init.cameraOn;
+  let wasSharing = false;
 
   const room = new Room({
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
@@ -237,6 +244,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     const micOn = local.isMicrophoneEnabled;
     const cameraOn = local.isCameraEnabled;
     const sharing = local.isScreenShareEnabled;
+    if (room.state === ConnectionState.Connected) {
+      micWanted = micOn;
+      cameraWanted = cameraOn;
+      wasSharing = sharing;
+    }
     setControl(micButton, { icon: micOn ? 'mic' : 'micOff', label: micOn ? 'Mute' : 'Unmute', off: !micOn });
     setControl(cameraButton, {
       icon: cameraOn ? 'video' : 'videoOff',
@@ -533,7 +545,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   settingsButton.addEventListener('click', () => openPanel('settings'));
   leaveButton.addEventListener('click', () => {
     leaving = true;
-    void room.disconnect();
+    if (rejoining) finish(describeEnd(DisconnectReason.CLIENT_INITIATED));
+    else void room.disconnect();
   });
 
   document.addEventListener('keydown', (event) => {
@@ -588,7 +601,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     .on(RoomEvent.ConnectionStateChanged, (state) => {
       if (state === ConnectionState.Connecting) {
         showConnection('Connecting…', false);
-      } else if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting) {
+      } else if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting || rejoining) {
         showConnection('Connection lost. Reconnecting…', true);
       } else {
         connectionBanner.hidden = true;
@@ -597,7 +610,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     .on(RoomEvent.AudioPlaybackStatusChanged, () => {
       audioBanner.hidden = room.canPlaybackAudio;
     })
-    .on(RoomEvent.Disconnected, (reason) => finish(reason));
+    .on(RoomEvent.Disconnected, (reason) => {
+      if (rejoining) return;
+      if (!leaving && shouldRejoin(reason)) void rejoin(reason);
+      else finish(describeEnd(reason));
+    });
 
   function showConnection(text: string, trouble: boolean): void {
     setText(connectionBanner, text);
@@ -605,16 +622,103 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     connectionBanner.hidden = false;
   }
 
-  function finish(reason?: DisconnectReason): void {
+  function finish(ending: Explanation): void {
     if (ended) return;
     ended = true;
+    rejoining = false;
     stopMutedWatch();
     cancelAnimationFrame(frame);
     window.clearTimeout(toastTimer);
+    window.removeEventListener('online', wakeRejoin);
     stage.destroy();
     releaseWakeLock();
     document.title = 'PlainCall';
-    showMessage(root, { ...describeEnd(reason), action: { label: 'Rejoin', onClick: () => window.location.reload() }, home: true });
+    showMessage(root, { ...ending, action: { label: 'Rejoin', onClick: () => window.location.reload() }, home: true });
+  }
+
+  // ---- Rejoining ----------------------------------------------------------
+
+  /** How long to keep trying after the connection broke for good. */
+  const REJOIN_GIVE_UP_MS = 5 * 60_000;
+  let wakeRejoin = (): void => {};
+
+  /**
+   * Joins again as the same participant after LiveKit gave up on resuming
+   * the connection, with the microphone and camera as they were. It keeps
+   * trying while the network or the server is away, and stops when the
+   * server refuses: then the call is over for this person.
+   */
+  async function rejoin(reason?: DisconnectReason): Promise<void> {
+    rejoining = true;
+    stopMutedWatch();
+    showConnection('Connection lost. Reconnecting…', true);
+    const started = Date.now();
+    for (let attempt = 1; rejoining; attempt++) {
+      try {
+        const next = await join({ room: init.room, name: init.name, key: init.key || undefined, rejoin: rejoinProof });
+        if (!rejoining) return;
+        rejoinProof = next.rejoin;
+        await room.connect(next.url, next.token);
+        if (!rejoining) return;
+        rejoining = false;
+        await restoreMedia();
+        if (isMember) void listKnocks(init.room, init.key).then(showKnocks).catch(() => undefined);
+        schedule();
+        return;
+      } catch (error) {
+        if (!rejoining) return;
+        const ending = rejoinFailure(error);
+        if (ending) {
+          finish(ending);
+          return;
+        }
+      }
+      if (Date.now() - started > REJOIN_GIVE_UP_MS) {
+        finish(describeEnd(reason));
+        return;
+      }
+      showConnection('Connection lost. Reconnecting…', true);
+      await pause(rejoinDelay(attempt));
+    }
+  }
+
+  /** Waits before the next attempt, or until the network is back. */
+  function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        window.clearTimeout(timer);
+        window.removeEventListener('online', wakeRejoin);
+        resolve();
+      };
+      const timer = window.setTimeout(done, ms);
+      wakeRejoin = done;
+      window.addEventListener('online', wakeRejoin);
+    });
+  }
+
+  /** The ending to show when an attempt to rejoin was refused, or nothing to try again. */
+  function rejoinFailure(error: unknown): Explanation | undefined {
+    if (error instanceof ApiError) {
+      // Unreachable, busy or failing: the network or the server is away.
+      if (error.status === 0 || error.status === 429 || error.status >= 500) return undefined;
+      if (error.code === 'waiting_for_host' || error.code === 'knocking') {
+        return { title: 'Connection lost', message: 'While you were away the room changed. Rejoin to ask to come back in.' };
+      }
+      return { title: 'Connection lost', message: error.message };
+    }
+    const ending = describeConnectError(error);
+    return ending.title === 'Could not reach the call server' ? undefined : ending;
+  }
+
+  /** Brings the microphone and camera back after rejoining. A screen share needs the person to pick it again. */
+  async function restoreMedia(): Promise<void> {
+    await local.setMicrophoneEnabled(micWanted, microphoneOptions(choices.audioinput)).catch(() => undefined);
+    if (cameraWanted && dataSaver !== 'audio') {
+      await local
+        .setCameraEnabled(true, cameraOptions(choices.videoinput))
+        .catch((error: unknown) => toast(deviceErrorMessage(error, 'camera'), 'error'));
+    }
+    if (wasSharing) toast('You are back in the call. Share your screen again to keep presenting.');
   }
 
   // ---- Start --------------------------------------------------------------
@@ -625,7 +729,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     init.audio?.stop();
     init.video?.stop();
     if (leaving) {
-      finish(DisconnectReason.CLIENT_INITIATED);
+      finish(describeEnd(DisconnectReason.CLIENT_INITIATED));
       return;
     }
     ended = true;

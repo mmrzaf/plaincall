@@ -39,6 +39,30 @@ export function describeConnectError(error: unknown): Explanation {
   }
 }
 
+/**
+ * Whether a call that ended this way is joined again on its own. It is, when
+ * the connection broke; not when someone meant it to end.
+ */
+export function shouldRejoin(reason?: DisconnectReason): boolean {
+  switch (reason) {
+    case DisconnectReason.CLIENT_INITIATED:
+    case DisconnectReason.PARTICIPANT_REMOVED:
+    case DisconnectReason.ROOM_DELETED:
+    case DisconnectReason.ROOM_CLOSED:
+    case DisconnectReason.DUPLICATE_IDENTITY:
+    case DisconnectReason.USER_REJECTED:
+    case DisconnectReason.USER_UNAVAILABLE:
+      return false;
+    default:
+      return true;
+  }
+}
+
+/** How long to wait before the given attempt to rejoin: 1, 2, 4 and 8 seconds, then every 15. */
+export function rejoinDelay(attempt: number): number {
+  return Math.min(15_000, 1000 * 2 ** Math.max(0, attempt - 1));
+}
+
 /** Says why a call ended. */
 export function describeEnd(reason?: DisconnectReason): Explanation {
   switch (reason) {

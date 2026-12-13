@@ -10,7 +10,7 @@
 
 `LIVEKIT_TEST_KEY` and `LIVEKIT_TEST_SECRET` default to LiveKit's `--dev` credentials. CI runs all of this on every push to `develop` and `main`, and again on a release tag before anything is published.
 
-The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, reconnecting, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
+The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, reconnecting after a short drop and rejoining after a long one, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
 
 ## Manual checks before a release
 

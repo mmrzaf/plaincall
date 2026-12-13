@@ -124,6 +124,34 @@ test('a network drop shows Reconnecting and recovers', async ({ browser }) => {
   await host.context.close();
 });
 
+test('after a long outage a guest comes back as the same person, camera on, without asking again', async ({ browser }) => {
+  // LiveKit gives up on resuming after about 50 seconds; PlainCall then joins again.
+  test.setTimeout(180_000);
+  const room = randomRoom();
+  const host = await newUser(browser, { preferences: noMedia });
+  const guest = await newUser(browser, { preferences: { ...noMedia, cameraOn: true } });
+  await joinCall(host.page, room, 'Hal', { key: needKey() });
+  await joinCall(guest.page, room, 'Gus', { count: 2 });
+  await openPeople(host.page);
+  await host.page.getByRole('button', { name: 'Lock room' }).click();
+  await expect(host.page.getByRole('button', { name: 'Unlock room' })).toBeVisible();
+
+  await guest.context.setOffline(true);
+  // The guest's own view empties once LiveKit has given up.
+  await expect(tiles(guest.page)).toHaveCount(1, { timeout: 90_000 });
+  await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeVisible();
+  await guest.context.setOffline(false);
+
+  await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeHidden({ timeout: 30_000 });
+  await expect(tiles(guest.page)).toHaveCount(2);
+  await expect(tiles(host.page)).toHaveCount(2);
+  await expectVideo(host.page, remoteVideo('Gus'));
+  await expect(host.page.getByRole('button', { name: 'Let Gus in' })).toHaveCount(0);
+
+  await guest.context.close();
+  await host.context.close();
+});
+
 test('six participants share a grid and a share adds a rail', async ({ browser }) => {
   test.setTimeout(180_000);
   const key = needKey();

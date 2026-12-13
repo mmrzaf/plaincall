@@ -240,3 +240,26 @@ func TestLockingAgainKeepsAdmissions(t *testing.T) {
 		t.Error("locking a locked room again revoked an admission")
 	}
 }
+
+func TestReturning(t *testing.T) {
+	h, c := newHub()
+	if admitted, removed := h.Returning("standup", "p_ada"); admitted || removed {
+		t.Error("an unknown room knows the guest")
+	}
+	h.Load("standup", true, []string{"p_host"})
+	h.Admit("standup", "p_ada")
+	if admitted, removed := h.Returning("standup", "p_ada"); !admitted || removed {
+		t.Errorf("admitted guest: admitted=%v removed=%v", admitted, removed)
+	}
+	if admitted, _ := h.Returning("standup", "p_other"); admitted {
+		t.Error("a stranger counts as admitted")
+	}
+	h.Remove("standup", "p_ada")
+	if admitted, removed := h.Returning("standup", "p_ada"); admitted || !removed {
+		t.Errorf("removed guest: admitted=%v removed=%v", admitted, removed)
+	}
+	c.advance(BanWindow + time.Second)
+	if admitted, removed := h.Returning("standup", "p_ada"); admitted || removed {
+		t.Errorf("after the ban: admitted=%v removed=%v", admitted, removed)
+	}
+}
