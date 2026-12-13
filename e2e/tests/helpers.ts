@@ -67,11 +67,10 @@ export async function joinCall(
   page: Page,
   room: string,
   name: string,
-  options: { key?: string; count?: number; quality?: string } = {},
+  options: { key?: string; count?: number } = {},
 ): Promise<void> {
   await openLobby(page, room, name);
   if (options.key) await useKey(page, options.key);
-  if (options.quality) await page.getByLabel('Room style').selectOption(options.quality);
   await page.getByRole('button', { name: 'Join call' }).click();
   await expect(tiles(page)).toHaveCount(options.count ?? 1);
 }
@@ -109,6 +108,10 @@ export interface VideoSender {
   /** One entry per published layer, highest quality last. */
   layers: { rid?: string; maxBitrate?: number; maxFramerate?: number }[];
   screen: boolean;
+  contentHint: string;
+  degradationPreference?: string;
+  /** The frame rate the capture runs at. */
+  frameRate?: number;
 }
 
 /** What this page is really sending: each video sender's layers. */
@@ -119,10 +122,40 @@ export async function videoSenders(page: Page): Promise<VideoSender[]> {
     for (const pc of pcs) {
       for (const sender of pc.getSenders()) {
         if (sender.track?.kind !== 'video') continue;
-        const encodings = sender.getParameters().encodings ?? [];
+        const parameters = sender.getParameters() as RTCRtpSendParameters & { degradationPreference?: string };
+        const hint = sender.track.contentHint;
         out.push({
-          layers: encodings.map((e) => ({ rid: e.rid, maxBitrate: e.maxBitrate, maxFramerate: e.maxFramerate })),
-          screen: sender.track.contentHint === 'text' || sender.track.contentHint === 'motion' || sender.track.contentHint === 'detail',
+          layers: (parameters.encodings ?? []).map((e) => ({ rid: e.rid, maxBitrate: e.maxBitrate, maxFramerate: e.maxFramerate })),
+          screen: hint === 'text' || hint === 'motion' || hint === 'detail',
+          contentHint: hint,
+          degradationPreference: parameters.degradationPreference,
+          frameRate: sender.track.getSettings().frameRate,
+        });
+      }
+    }
+    return out;
+  });
+}
+
+/**
+ * What this page sends as audio: each sender's bitrate cap, and whether the
+ * media server agreed to receive it in stereo.
+ */
+export async function audioSenders(page: Page): Promise<{ maxBitrate?: number; stereo: boolean }[]> {
+  return page.evaluate(() => {
+    const pcs = (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs;
+    const out: { maxBitrate?: number; stereo: boolean }[] = [];
+    for (const pc of pcs) {
+      const sections = (pc.remoteDescription?.sdp ?? '').split('\r\nm=');
+      for (const transceiver of pc.getTransceivers()) {
+        const sender = transceiver.sender;
+        if (sender.track?.kind !== 'audio' || transceiver.currentDirection === 'inactive') continue;
+        const section = sections.find((m) => m.includes(`\r\na=mid:${transceiver.mid}\r\n`)) ?? '';
+        const opus = /a=rtpmap:(\d+) opus\//i.exec(section)?.[1];
+        const fmtp = new RegExp(`a=fmtp:${opus} ([^\r\n]*)`).exec(section)?.[1] ?? '';
+        out.push({
+          maxBitrate: sender.getParameters().encodings?.[0]?.maxBitrate,
+          stereo: fmtp.split(';').some((param) => param.trim() === 'stereo=1'),
         });
       }
     }
@@ -203,7 +236,7 @@ export function tokenIdentity(token: string): string {
  */
 export async function replayGrant(page: Page, grant: { url: string; token: string }): Promise<void> {
   await page.route('**/api/join', (route) =>
-    route.fulfill({ json: { ...grant, role: 'guest', quality: 'presentation' } }),
+    route.fulfill({ json: { ...grant, role: 'guest' } }),
   );
 }
 

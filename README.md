@@ -5,7 +5,7 @@ Simple, self-hosted video calls. Pick a room name, share the link, talk.
 - **No accounts, no database.** Rooms are names in the address, like `call.example.com/standup`.
 - **Hosts hold a key.** Type it once and the browser remembers it. A host can open any room, mute people, remove them, lock the room and end the call.
 - **Guests need only a name.** They get in only while a host is in the room, so a forgotten link is useless when nobody from your team is around. In a locked room they ask to join, and a host lets them in.
-- **Calls work well.** Camera, microphone, screen sharing with audio, chat, pinning someone's tile, device switching, active-speaker highlight, automatic quality adaptation, and an audio-only mode for weak connections.
+- **Calls work well.** Camera, microphone, screen sharing with audio, chat, pinning someone's tile, device switching, active-speaker highlight, video that adapts to each viewer's screen and connection, and a data saver for weak connections.
 
 All media goes through [LiveKit](https://livekit.io), a proven open-source media server. PlainCall is a small Go service that serves the web app and hands out LiveKit access tokens, plus a plain TypeScript front end.
 
@@ -22,7 +22,7 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Hosts** are people who present a member key. Keys are set by the operator, one per person, so a single person's access can be removed without affecting anyone else. Hosts can join a room at any time, see who is there, mute or remove people, lock the room, answer requests to join, and end the call for everyone.
 
-**Room style.** The host who starts a room picks how it handles video: *Presentation* (sharp slides: screen shares are full size at a low frame rate, the default), *Meeting* (smooth motion for demos and video) or *Low bandwidth* (smaller video for weak connections). Everyone in the room uses the same style, and a room that is already running keeps its own.
+**Video adapts on its own.** Cameras go out in three sizes, and each viewer receives the one that fits their tile and their connection. Whoever shares their screen says what it is for, and can switch while sharing: *Text and slides* (the default) keeps every pixel sharp at a modest frame rate, *Video and motion* keeps playback smooth. Shared audio goes out in stereo at music quality, without the voice processing a microphone gets. Each viewer can turn on a **data saver** in Settings: *Smaller video* receives cameras at their smallest size and leaves shared screens sharp, *Audio only* stops all video both ways. The browser remembers both choices.
 
 **Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages.
 
@@ -77,7 +77,7 @@ The web app is the only intended client.
 
 | Endpoint | Body | Result |
 | --- | --- | --- |
-| `POST /api/join` | `{"room", "name", "key"?, "quality"?, "request"?, "wait"?}` | `{"url", "token", "role", "quality"}`, or `409 waiting_for_host`, `409 knocking` with `"request"`, `403 denied`, `409 room_full`, `401 invalid_key`. Only a member starting a room chooses `quality` (`presentation`, `meeting` or `low`). A guest asks again with `"wait": true` (and the `request` id while knocking); the server holds that request for up to 25 seconds until a host arrives or answers. |
+| `POST /api/join` | `{"room", "name", "key"?, "request"?, "wait"?}` | `{"url", "token", "role"}`, or `409 waiting_for_host`, `409 knocking` with `"request"`, `403 denied`, `409 room_full`, `401 invalid_key`. A guest asks again with `"wait": true` (and the `request` id while knocking); the server holds that request for up to 25 seconds until a host arrives or answers. |
 | `POST /api/rooms/{room}/kick` | `{"identity"}` | Removes a participant. Needs `Authorization: Bearer <key>`. |
 | `POST /api/rooms/{room}/mute` | `{"identity"}` or `{"all": true}` | Mutes one person's microphone, or every guest's. Needs a key. People can unmute themselves. |
 | `POST /api/rooms/{room}/lock` | `{"locked": true}` | Locks or unlocks the room. Needs a key. |

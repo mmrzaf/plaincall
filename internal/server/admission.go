@@ -39,12 +39,6 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name", "Enter a name of up to 40 characters.")
 		return
 	}
-	quality, ok := rtc.ParseQuality(req.Quality)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_quality", "Choose presentation, meeting or low.")
-		return
-	}
-
 	if req.Key == "" {
 		wait := time.Duration(0)
 		if req.Wait {
@@ -58,13 +52,13 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("member joining", "room", room, "key", label)
-	state, err := s.lk.OpenRoom(r.Context(), room, quality, s.cfg.MaxParticipants)
+	state, err := s.lk.OpenRoom(r.Context(), room, s.cfg.MaxParticipants)
 	if err != nil {
 		s.livekitFailed(w, "open room", err)
 		return
 	}
 	s.expectWebhooks()
-	s.issue(w, room, name, rtc.RoleMember, state, quality)
+	s.issue(w, room, name, rtc.RoleMember, state)
 }
 
 func (s *Server) admitGuest(w http.ResponseWriter, r *http.Request, room, name, request string, wait time.Duration) {
@@ -95,7 +89,7 @@ func (s *Server) admitGuest(w http.ResponseWriter, r *http.Request, room, name, 
 			s.awaitAnswer(w, r, room, name, k, deadline)
 			return
 		case presence.MemberPresent:
-			s.issue(w, room, name, rtc.RoleGuest, presence.Room, rtc.DefaultQuality)
+			s.issue(w, room, name, rtc.RoleGuest, presence.Room)
 			return
 		}
 
@@ -125,7 +119,7 @@ func (s *Server) awaitAnswer(w http.ResponseWriter, r *http.Request, room, name 
 			s.livekitFailed(w, "check room", err)
 			return
 		}
-		s.issue(w, room, name, rtc.RoleGuest, presence.Room, rtc.DefaultQuality)
+		s.issue(w, room, name, rtc.RoleGuest, presence.Room)
 	case rooms.Denied:
 		writeError(w, http.StatusForbidden, "denied", "A host did not let you in.")
 	case rooms.Gone:
@@ -141,13 +135,10 @@ func (s *Server) awaitAnswer(w http.ResponseWriter, r *http.Request, room, name 
 // issue writes a join token for a new participant in a room in state. A
 // guest's identity is admitted before the token exists, so a host's answer to
 // let someone into a locked room holds when they connect.
-func (s *Server) issue(w http.ResponseWriter, room, name string, role rtc.Role, state rtc.Room, quality rtc.Quality) {
+func (s *Server) issue(w http.ResponseWriter, room, name string, role rtc.Role, state rtc.Room) {
 	if state.Participants >= s.cfg.MaxParticipants {
 		writeError(w, http.StatusConflict, "room_full", "This room is full.")
 		return
-	}
-	if state.Quality != "" {
-		quality = state.Quality
 	}
 	identity, err := rtc.NewIdentity()
 	if err == nil && role == rtc.RoleGuest {
@@ -162,7 +153,7 @@ func (s *Server) issue(w http.ResponseWriter, room, name string, role rtc.Role, 
 		writeError(w, http.StatusInternalServerError, "internal", "Could not join the room.")
 		return
 	}
-	writeJSON(w, http.StatusOK, joinResponse{URL: s.cfg.LiveKitURL, Token: token, Role: role, Quality: quality})
+	writeJSON(w, http.StatusOK, joinResponse{URL: s.cfg.LiveKitURL, Token: token, Role: role})
 }
 
 // announceKnocks sends the room's pending requests to every host in it.

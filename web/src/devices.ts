@@ -6,7 +6,7 @@ import {
   createLocalVideoTrack,
   supportsAudioOutputSelection,
 } from 'livekit-client';
-import { DEFAULT_QUALITY, cameraCapture, type Quality } from './quality';
+import { CAMERA_CAPTURE } from './media';
 import type { DeviceKind } from './storage';
 
 export { supportsAudioOutputSelection };
@@ -32,10 +32,10 @@ export function microphoneOptions(deviceId?: string) {
 }
 
 /** Camera capture settings shared by the preview and the call. */
-export function cameraOptions(deviceId?: string, quality: Quality = DEFAULT_QUALITY) {
+export function cameraOptions(deviceId?: string) {
   return {
     deviceId: deviceId ? { ideal: deviceId } : undefined,
-    ...cameraCapture(quality),
+    ...CAMERA_CAPTURE,
   };
 }
 

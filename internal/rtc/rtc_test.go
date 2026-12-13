@@ -216,10 +216,6 @@ func TestPresence(t *testing.T) {
 		{"locked room", `{"rooms":[{"name":"x","metadata":"{\"locked\":true}"}]}`,
 			`{"participants":[{"state":"ACTIVE","attributes":{"role":"member"}}]}`,
 			Presence{Room: Room{Locked: true, Participants: 1}, MemberPresent: true}},
-		{"room with a preset", `{"rooms":[{"name":"x","metadata":"{\"quality\":\"low\"}"}]}`,
-			`{"participants":[]}`, Presence{Room: Room{Quality: QualityLow}}},
-		{"unknown preset is ignored", `{"rooms":[{"name":"x","metadata":"{\"quality\":\"ultra\"}"}]}`,
-			`{"participants":[]}`, Presence{}},
 		{"unreadable metadata is unlocked", `{"rooms":[{"name":"x","metadata":"not json"}]}`,
 			`{"participants":[]}`, Presence{}},
 	}
@@ -243,37 +239,24 @@ func TestPresence(t *testing.T) {
 	}
 }
 
-func TestParseQuality(t *testing.T) {
-	for raw, want := range map[string]Quality{"": DefaultQuality, "presentation": QualityPresentation, "meeting": QualityMeeting, "low": QualityLow} {
-		if got, ok := ParseQuality(raw); !ok || got != want {
-			t.Errorf("ParseQuality(%q) = %q, %v", raw, got, ok)
-		}
-	}
-	for _, raw := range []string{"ultra", "Presentation", " low"} {
-		if _, ok := ParseQuality(raw); ok {
-			t.Errorf("ParseQuality(%q) was accepted", raw)
-		}
-	}
-}
-
 func TestOpenRoom(t *testing.T) {
 	f, c := newFake(t)
-	f.responses["CreateRoom"] = `{"name":"standup","metadata":"{\"locked\":false,\"quality\":\"meeting\"}"}`
+	f.responses["CreateRoom"] = `{"name":"standup","metadata":"{\"locked\":true}"}`
 	f.responses["ListParticipants"] = `{"participants":[{"state":"ACTIVE"},{"state":"ACTIVE"},{"state":"JOINING"},{"state":"DISCONNECTED"}]}`
 
-	room, err := c.OpenRoom(context.Background(), "standup", QualityLow, 12)
+	room, err := c.OpenRoom(context.Background(), "standup", 12)
 	if err != nil {
 		t.Fatalf("OpenRoom: %v", err)
 	}
 	// The room already existed, so LiveKit's answer, not the request, decides.
-	if room != (Room{Quality: QualityMeeting, Participants: 3}) {
+	if room != (Room{Locked: true, Participants: 3}) {
 		t.Errorf("room = %+v", room)
 	}
 	r := f.requests["CreateRoom"]
 	if r["name"] != "standup" || r["maxParticipants"] != float64(12) {
 		t.Errorf("CreateRoom request = %v", r)
 	}
-	if got := parseMetadata(r["metadata"].(string)); got.Quality != QualityLow || got.Locked {
+	if got := parseMetadata(r["metadata"].(string)); got.Locked {
 		t.Errorf("CreateRoom metadata = %v", r["metadata"])
 	}
 	if v := f.claims["CreateRoom"].Video; !v.RoomCreate || v.Room != "standup" {
@@ -337,7 +320,7 @@ func TestRemoveEndAndLock(t *testing.T) {
 		t.Errorf("DeleteRoom request = %v", f.requests["DeleteRoom"])
 	}
 
-	f.responses["ListRooms"] = `{"rooms":[{"name":"standup","metadata":"{\"quality\":\"low\"}"}]}`
+	f.responses["ListRooms"] = `{"rooms":[{"name":"standup","metadata":"{}"}]}`
 	if err := c.SetLocked(ctx, "standup", true); err != nil {
 		t.Fatalf("SetLocked: %v", err)
 	}
@@ -345,15 +328,14 @@ func TestRemoveEndAndLock(t *testing.T) {
 	if r["room"] != "standup" {
 		t.Errorf("UpdateRoomMetadata request = %v", r)
 	}
-	// Locking must not erase the preset stored beside the flag.
-	if m := parseMetadata(r["metadata"].(string)); !m.Locked || m.Quality != QualityLow {
-		t.Errorf("metadata = %v, want locked and low", r["metadata"])
+	if m := parseMetadata(r["metadata"].(string)); !m.Locked {
+		t.Errorf("metadata = %v, want locked", r["metadata"])
 	}
 	if err := c.SetLocked(ctx, "standup", false); err != nil {
 		t.Fatal(err)
 	}
-	if m := parseMetadata(f.requests["UpdateRoomMetadata"]["metadata"].(string)); m.Locked || m.Quality != QualityLow {
-		t.Errorf("metadata = %v, want unlocked and low", f.requests["UpdateRoomMetadata"]["metadata"])
+	if m := parseMetadata(f.requests["UpdateRoomMetadata"]["metadata"].(string)); m.Locked {
+		t.Errorf("metadata = %v, want unlocked", f.requests["UpdateRoomMetadata"]["metadata"])
 	}
 
 	f.responses["ListRooms"] = `{"rooms":[]}`

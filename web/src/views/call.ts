@@ -10,6 +10,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  VideoQuality,
   setLogLevel,
 } from 'livekit-client';
 import {
@@ -35,7 +36,16 @@ import {
 } from '../devices';
 import { append, confirmDialog, h, setText } from '../dom';
 import { icon, type IconName } from '../icons';
-import { QUALITIES, cameraPublish, screenShareSettings } from '../quality';
+import {
+  CAMERA_PUBLISH,
+  SHARE_MODES,
+  SHARE_PUBLISH,
+  applyShareMode,
+  isShareMode,
+  shareCapture,
+  shareDegradation,
+  type DataSaver,
+} from '../media';
 import { roomUrl } from '../rooms';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
 import { CHAT_TOPIC, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
@@ -73,10 +83,10 @@ setLogLevel(LogLevel.error);
 export async function startCall(root: HTMLElement, init: CallInit): Promise<void> {
   const { grant } = init;
   const isMember = grant.role === 'member';
-  const quality = grant.quality;
   const choices = init.choices;
   let mirror = storage.getPreferences().mirror;
-  let audioOnly = false;
+  let dataSaver = storage.getDataSaver();
+  let shareMode = storage.getShareMode();
   let memberBusy = false;
   let leaving = false;
   let ended = false;
@@ -91,9 +101,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     adaptiveStream: { pixelDensity: 'screen' },
     dynacast: true,
     stopLocalTrackOnUnpublish: true,
-    publishDefaults: { audioPreset: AudioPresets.speech, dtx: true, red: true, simulcast: true },
+    publishDefaults: { audioPreset: AudioPresets.speech, dtx: true, red: true, ...CAMERA_PUBLISH },
     audioCaptureDefaults: microphoneOptions(choices.audioinput),
-    videoCaptureDefaults: cameraOptions(choices.videoinput, quality),
+    videoCaptureDefaults: cameraOptions(choices.videoinput),
   });
   const local = room.localParticipant;
 
@@ -114,9 +124,16 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite', hidden: true });
 
   const lockBadge = h('span', { class: 'chip warn', hidden: true }, icon('lock', 13), 'Locked');
-  const audioOnlyBadge = h('span', { class: 'chip', hidden: true }, 'Audio only');
-  const qualityLabel = QUALITIES.find((q) => q.id === quality)?.label ?? '';
-  const qualityBadge = h('span', { class: 'chip', title: 'Room style' }, qualityLabel);
+  const saverBadge = h('span', { class: 'chip', hidden: true });
+  // While sharing, the sharer says what the share is for, and can change it.
+  const shareModeSelect = h(
+    'select',
+    { class: 'input compact', 'aria-label': 'Optimize share for' },
+    ...SHARE_MODES.map((mode) => h('option', { value: mode.id }, mode.label)),
+  );
+  shareModeSelect.value = shareMode;
+  shareModeSelect.addEventListener('change', () => void changeShareMode());
+  const shareModeField = h('label', { class: 'share-mode', hidden: true }, h('span', { class: 'muted small' }, 'Sharing'), shareModeSelect);
   const copyButton = h('button', { class: 'btn compact', type: 'button', onclick: () => void copyLink() }, icon('copy', 16), 'Copy link');
 
   const micButton = control();
@@ -150,9 +167,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         storage.setPreferences({ ...storage.getPreferences(), mirror });
         schedule();
       },
-      audioOnly: (on) => void setAudioOnly(on),
+      dataSaver: (level) => void setDataSaver(level),
     },
     mirror,
+    dataSaver,
     () => openPanel(null),
   );
   const sendLimit = new SendLimiter();
@@ -169,10 +187,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         'header',
         { class: 'topbar' },
         h('span', { class: 'room-title' }, init.room),
-        qualityBadge,
         lockBadge,
-        audioOnlyBadge,
+        saverBadge,
         h('span', { class: 'spacer' }),
+        shareModeField,
         copyButton,
       ),
       h('div', { class: 'call-body' }, stage.el, chat.panel.el, people.panel.el, settings.panel.el),
@@ -210,7 +228,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     stage.update(room, { mirrorSelf: mirror, pinned });
     const locked = isLocked();
     lockBadge.hidden = !locked;
-    audioOnlyBadge.hidden = !audioOnly;
+    saverBadge.hidden = dataSaver === 'off';
+    setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
     people.update(room, locked, memberBusy, knocks);
 
     const micOn = local.isMicrophoneEnabled;
@@ -221,13 +240,14 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       icon: cameraOn ? 'video' : 'videoOff',
       label: cameraOn ? 'Stop video' : 'Start video',
       off: !cameraOn,
-      disabled: audioOnly,
+      disabled: dataSaver === 'audio',
     });
     setControl(shareButton, {
       icon: sharing ? 'monitorOff' : 'monitorUp',
       label: sharing ? 'Stop sharing' : 'Share',
       active: sharing,
     });
+    shareModeField.hidden = !sharing;
     setControl(chatButton, { icon: 'message', label: 'Chat', active: chat.panel.open });
     if (unread > 0) chatButton.append(h('span', { class: 'count', 'aria-label': `${unread} unread` }, unread > 9 ? '9+' : String(unread)));
     setControl(peopleButton, { icon: 'users', label: 'People', active: people.panel.open });
@@ -302,32 +322,32 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         // Unpublishing stops the camera, so its light goes off.
         await local.unpublishTrack(current, true);
       } else {
-        await local.setCameraEnabled(
-          true,
-          cameraOptions(room.getActiveDevice('videoinput') ?? choices.videoinput, quality),
-          cameraPublish(quality),
-        );
+        await local.setCameraEnabled(true, cameraOptions(room.getActiveDevice('videoinput') ?? choices.videoinput));
       }
     }, (error) => deviceErrorMessage(error, 'camera'));
 
-  const toggleShare = (): Promise<void> => {
-    const { capture, publish } = screenShareSettings(quality);
-    return attempt(
+  const toggleShare = (): Promise<void> =>
+    attempt(
       () =>
-        local.setScreenShareEnabled(
-          !local.isScreenShareEnabled,
-          {
-            audio: true,
-            systemAudio: 'include',
-            selfBrowserSurface: 'exclude',
-            surfaceSwitching: 'include',
-            ...capture,
-          },
-          publish,
-        ),
+        local.isScreenShareEnabled
+          ? local.setScreenShareEnabled(false)
+          : local.setScreenShareEnabled(true, shareCapture(shareMode), {
+              ...SHARE_PUBLISH,
+              degradationPreference: shareDegradation(shareMode),
+            }),
       (error) => (isScreenShareCancelled(error) ? '' : deviceErrorMessage(error, 'screen')),
     );
-  };
+
+  /** Switches the share between text and motion, live if one is going out. */
+  async function changeShareMode(): Promise<void> {
+    if (!isShareMode(shareModeSelect.value)) return;
+    shareMode = shareModeSelect.value;
+    storage.setShareMode(shareMode);
+    const track = local.getTrackPublication(Track.Source.ScreenShare)?.track;
+    if (track instanceof LocalVideoTrack) {
+      await applyShareMode(track, shareMode).catch(() => toast('The share could not be switched.', 'error'));
+    }
+  }
 
   async function switchDevice(kind: DeviceKind, deviceId: string): Promise<void> {
     choices[kind] = deviceId;
@@ -341,18 +361,30 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     void settings.refresh(room);
   }
 
-  /** Turns off the camera and stops receiving video, or undoes that. */
-  async function setAudioOnly(on: boolean): Promise<void> {
-    audioOnly = on;
-    settings.setAudioOnly(on);
-    if (on) {
+  /**
+   * Applies the viewer's data saver. Audio only turns the camera off and stops
+   * receiving video. Smaller video asks for other people's cameras at their
+   * smallest size, and leaves screen shares sharp.
+   */
+  async function setDataSaver(level: DataSaver): Promise<void> {
+    dataSaver = level;
+    storage.setDataSaver(level);
+    if (level === 'audio') {
       const current = local.getTrackPublication(Track.Source.Camera)?.track;
       if (current) await attempt(() => local.unpublishTrack(current, true), () => 'Could not turn the camera off.');
     }
     for (const participant of room.remoteParticipants.values()) {
-      participant.videoTrackPublications.forEach((publication) => publication.setSubscribed(!on));
+      participant.videoTrackPublications.forEach(applyDataSaver);
     }
     schedule();
+  }
+
+  function applyDataSaver(publication: RemoteTrackPublication): void {
+    if (publication.kind !== Track.Kind.Video) return;
+    publication.setSubscribed(dataSaver !== 'audio');
+    if (publication.isSubscribed && publication.source === Track.Source.Camera) {
+      publication.setVideoQuality(dataSaver === 'low' ? VideoQuality.LOW : VideoQuality.HIGH);
+    }
   }
 
   async function copyLink(): Promise<void> {
@@ -494,12 +526,13 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     .on(RoomEvent.ParticipantNameChanged, redraw)
     .on(RoomEvent.ParticipantAttributesChanged, redraw)
     .on(RoomEvent.TrackPublished, (publication: RemoteTrackPublication) => {
-      if (audioOnly && publication.kind === Track.Kind.Video) publication.setSubscribed(false);
+      if (dataSaver === 'audio' && publication.kind === Track.Kind.Video) publication.setSubscribed(false);
       schedule();
     })
     .on(RoomEvent.TrackUnpublished, redraw)
-    .on(RoomEvent.TrackSubscribed, (track) => {
+    .on(RoomEvent.TrackSubscribed, (track, publication: RemoteTrackPublication) => {
       if (track.kind === Track.Kind.Audio) audioSink.append(track.attach());
+      else applyDataSaver(publication);
       schedule();
     })
     .on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -608,16 +641,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         .publishTrack(init.audio, { source: Track.Source.Microphone })
         .catch((error) => toast(deviceErrorMessage(error, 'microphone'), 'error'));
     }
-    if (init.video) {
-      // The preview was opened before the room's style was known. Reopen the
-      // camera when the style asks for a different picture size.
-      const wanted = cameraOptions(undefined, quality).resolution?.height;
-      const settings = init.video.mediaStreamTrack.getSettings();
-      if (wanted && settings.height && settings.height !== wanted) {
-        await init.video.restartTrack(cameraOptions(settings.deviceId, quality)).catch(() => undefined);
-      }
+    if (init.video && dataSaver === 'audio') {
+      init.video.stop();
+    } else if (init.video) {
       await local
-        .publishTrack(init.video, { source: Track.Source.Camera, ...cameraPublish(quality) })
+        .publishTrack(init.video, { source: Track.Source.Camera })
         .catch((error) => toast(deviceErrorMessage(error, 'camera'), 'error'));
     }
   }

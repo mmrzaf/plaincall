@@ -40,7 +40,7 @@ type LiveKit interface {
 	People(ctx context.Context, room string) ([]rtc.Person, error)
 	SendData(ctx context.Context, room, topic string, data []byte, to []string) error
 	ReadWebhook(r *http.Request) (rtc.Event, error)
-	OpenRoom(ctx context.Context, room string, quality rtc.Quality, maxParticipants int) (rtc.Room, error)
+	OpenRoom(ctx context.Context, room string, maxParticipants int) (rtc.Room, error)
 	Remove(ctx context.Context, room, identity string) error
 	End(ctx context.Context, room string) error
 	MuteMicrophone(ctx context.Context, room, identity string) error

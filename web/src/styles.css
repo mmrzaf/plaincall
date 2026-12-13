@@ -210,6 +210,12 @@ video {
   font: inherit;
 }
 
+.input.compact {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+}
+
 .input:focus-visible {
   outline-offset: 0;
   border-color: var(--accent);
@@ -375,6 +381,16 @@ video {
   gap: 10px;
   min-height: 52px;
   padding: 8px 16px;
+}
+
+.share-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-mode[hidden] {
+  display: none;
 }
 
 .brand {

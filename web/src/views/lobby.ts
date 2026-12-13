@@ -10,7 +10,6 @@ import {
 } from '../devices';
 import { field, h, setText } from '../dom';
 import { icon, setIcon } from '../icons';
-import { QUALITIES, isQuality, type Quality } from '../quality';
 import { storage, type DeviceChoices } from '../storage';
 import type { CallInit } from './call';
 
@@ -75,20 +74,6 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     placeholder: 'Host key',
   });
   const keyArea = h('div', { class: 'key-area' });
-
-  // Hosts choose how a new room handles video. An existing room keeps its own.
-  const qualitySelect = h(
-    'select',
-    { class: 'input', 'aria-label': 'Room style' },
-    ...QUALITIES.map((q) => h('option', { value: q.id }, q.label)),
-  );
-  qualitySelect.value = storage.getQuality();
-  const qualityHint = h('p', { class: 'muted small field-hint' });
-  const showQualityHint = (): void =>
-    setText(qualityHint, `${QUALITIES.find((q) => q.id === qualitySelect.value)?.hint ?? ''}. Applies only if you start the room.`);
-  qualitySelect.addEventListener('change', showQualityHint);
-  showQualityHint();
-  const qualityRow = h('div', { class: 'quality-row' }, field('Room style', qualitySelect), qualityHint);
 
   const micSelect = h('select', { class: 'input', 'aria-label': 'Microphone' });
   const cameraSelect = h('select', { class: 'input', 'aria-label': 'Camera' });
@@ -280,7 +265,6 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
             'Forget key',
           ),
         ),
-        qualityRow,
       );
       return;
     }
@@ -289,7 +273,6 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
       { class: 'key-details', open },
       h('summary', null, 'I have a host key'),
       keyInput,
-      qualityRow,
     );
     keyArea.replaceChildren(details);
   }
@@ -332,16 +315,13 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     say('');
   }
 
-  function selectedQuality(): Quality {
-    return isQuality(qualitySelect.value) ? qualitySelect.value : QUALITIES[0]!.id;
-  }
 
   async function attempt(id: number, name: string, key: string, pending?: string, wait = false): Promise<void> {
     let grant: JoinGrant;
     const started = Date.now();
     inFlight = new AbortController();
     try {
-      grant = await join({ room, name, key: key || undefined, quality: selectedQuality(), request: pending, wait, signal: inFlight.signal });
+      grant = await join({ room, name, key: key || undefined, request: pending, wait, signal: inFlight.signal });
     } catch (error) {
       if (id !== attemptId) return;
       const askAgain = (kind: WaitKind, request: string | undefined, delay: number): void => {
@@ -374,10 +354,7 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     if (id !== attemptId) return;
     inFlight = undefined;
 
-    if (key) {
-      storage.setKey(key);
-      storage.setQuality(selectedQuality());
-    }
+    if (key) storage.setKey(key);
     stopWatching();
     onJoined({ room, name, grant, key: grant.role === 'member' ? key : '', audio, video, choices, cameraOn, micOn });
   }

@@ -24,9 +24,6 @@ type joinRequest struct {
 	Room string `json:"room"`
 	Name string `json:"name"`
 	Key  string `json:"key"`
-	// Quality is the preset for a room the member starts. It is ignored when the
-	// room already exists.
-	Quality string `json:"quality"`
 	// Request continues a pending request to join a locked room.
 	Request string `json:"request"`
 	// Wait lets a guest's request wait for a host to arrive or answer. The
@@ -38,8 +35,6 @@ type joinResponse struct {
 	URL   string   `json:"url"`
 	Token string   `json:"token"`
 	Role  rtc.Role `json:"role"`
-	// Quality is the room's preset, which the browser applies to its video.
-	Quality rtc.Quality `json:"quality"`
 }
 
 type kickRequest struct {

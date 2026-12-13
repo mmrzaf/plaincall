@@ -10,7 +10,7 @@
 
 `LIVEKIT_TEST_KEY` and `LIVEKIT_TEST_SECRET` default to LiveKit's `--dev` credentials. CI runs all of this on every push to `develop` and `main`, and again on a release tag before anything is published.
 
-The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, the three room presets (they read the real encoder settings from the browser), chat, pinning, audio-only mode, reconnecting, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
+The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, reconnecting, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
 
 ## Manual checks before a release
 
@@ -35,14 +35,14 @@ Try these on the deployed site. The first two sections are the ones automation c
 - Two people sharing at once: both shares stay reachable.
 - Your own camera is mirrored only if "Mirror my camera" is on, and other people never see it mirrored.
 
-**Room presets**
-- Start a Presentation room, share slides and read them from another device on a normal connection. Text is sharp.
-- Start a Meeting room and share a video. Motion is smooth.
-- Start a Low bandwidth room on a weak connection. Video is small but steady.
+**Video quality**
+- Share slides as *Text and slides* and read them from another device on a normal connection. Text is sharp.
+- Switch the running share to *Video and motion* and play a video. Motion turns smooth without the share restarting.
+- Turn on *Smaller video* on a weak connection. Cameras are small but steady, and a shared screen stays readable.
 - In `chrome://webrtc-internals` on a viewer, the shared screen's incoming stream shows the size and frame rate you expect.
 
 **Screen share audio**
-- Share a browser tab with "share tab audio" on. The other person hears it.
+- Share a browser tab with "share tab audio" on and play music. The other person hears it in stereo, without the pumping of voice processing.
 - Stopping from the browser's own "Stop sharing" bar clears the share for everyone.
 
 **Reliability**

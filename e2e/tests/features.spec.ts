@@ -57,32 +57,6 @@ test('ending the call disconnects everyone and guests wait again', async ({ brow
   for (const u of [host, guest, late]) await u.context.close();
 });
 
-test('audio only stops video both ways and keeps audio', async ({ browser }) => {
-  const key = needKey();
-  const room = randomRoom();
-  const host = await newUser(browser);
-  const guest = await newUser(browser);
-  await joinCall(host.page, room, 'Hal', { key });
-  await joinCall(guest.page, room, 'Gus', { count: 2 });
-  await expectVideo(guest.page, remoteVideo('Hal'));
-  await expect.poll(() => guest.page.locator('audio').count()).toBeGreaterThan(0);
-
-  await openSettings(guest.page);
-  await guest.page.getByLabel('Audio only').check();
-  await expect(tile(host.page, 'Gus').locator('.has-video')).toHaveCount(0);
-  await expect(tile(guest.page, 'Hal').locator('.has-video')).toHaveCount(0);
-  await expect(guest.page.getByRole('button', { name: 'Start video' })).toBeDisabled();
-  await expect(guest.page.locator('.chip', { hasText: 'Audio only' })).toBeVisible();
-  expect(await guest.page.locator('audio').count()).toBeGreaterThan(0);
-
-  await guest.page.getByLabel('Audio only').uncheck();
-  await expectVideo(guest.page, remoteVideo('Hal'));
-  await expect(guest.page.getByRole('button', { name: 'Start video' })).toBeEnabled();
-
-  await guest.context.close();
-  await host.context.close();
-});
-
 test('host key handling', async ({ browser }) => {
   const key = needKey();
   const room = randomRoom();

@@ -48,9 +48,8 @@ type sentData struct {
 }
 
 type openCall struct {
-	room    string
-	quality rtc.Quality
-	max     int
+	room string
+	max  int
 }
 
 type tokenCall struct {
@@ -129,8 +128,8 @@ func (f *fakeLiveKit) sentData() []sentData {
 	return append([]sentData(nil), f.sent...)
 }
 
-func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, quality rtc.Quality, max int) (rtc.Room, error) {
-	f.opened = append(f.opened, openCall{room, quality, max})
+func (f *fakeLiveKit) OpenRoom(_ context.Context, room string, max int) (rtc.Room, error) {
+	f.opened = append(f.opened, openCall{room, max})
 	return f.room, f.openErr
 }
 
@@ -276,46 +275,23 @@ func TestMemberJoinsAnyRoom(t *testing.T) {
 	}
 }
 
-func TestMemberStartsRoomWithPresetAndLimit(t *testing.T) {
+func TestMemberStartsRoomWithLimit(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 6 })
-	rec := h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`)
+	rec := h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
-	want := openCall{room: "standup", quality: rtc.QualityLow, max: 6}
+	want := openCall{room: "standup", max: 6}
 	if len(h.lk.opened) != 1 || h.lk.opened[0] != want {
 		t.Errorf("opened = %+v, want %+v", h.lk.opened, want)
 	}
-	// The room did not exist, so it was created with the requested preset.
-	h.lk.room = rtc.Room{Quality: rtc.QualityLow}
-	if got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`)); got.Quality != rtc.QualityLow {
-		t.Errorf("quality = %q", got.Quality)
-	}
 }
 
-func TestExistingRoomKeepsItsPreset(t *testing.T) {
+func TestGuestsNeverOpenRooms(t *testing.T) {
 	h := newHarness(t)
-	h.lk.room = rtc.Room{Quality: rtc.QualityMeeting}
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`","quality":"low"}`))
-	if got.Quality != rtc.QualityMeeting {
-		t.Errorf("a second host's request changed the preset: %q", got.Quality)
-	}
-}
-
-func TestDefaultPreset(t *testing.T) {
-	h := newHarness(t)
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Alice","key":"`+memberKey+`"}`))
-	if got.Quality != rtc.DefaultQuality || h.lk.opened[0].quality != rtc.DefaultQuality {
-		t.Errorf("response %q, opened %+v; want the default preset", got.Quality, h.lk.opened)
-	}
-}
-
-func TestGuestGetsTheRoomsPreset(t *testing.T) {
-	h := newHarness(t)
-	h.lk.presence = rtc.Presence{Room: rtc.Room{Quality: rtc.QualityLow}, MemberPresent: true}
-	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Ada","quality":"meeting"}`))
-	if got.Quality != rtc.QualityLow {
-		t.Errorf("a guest chose the preset: %q", got.Quality)
+	h.lk.presence = rtc.Presence{MemberPresent: true}
+	if rec := h.post("/api/join", `{"room":"standup","name":"Ada"}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
 	}
 	if len(h.lk.opened) != 0 {
 		t.Error("a guest must not create rooms")
@@ -359,7 +335,7 @@ func TestJoinValidation(t *testing.T) {
 		{"name too long", `{"room":"standup","name":"` + strings.Repeat("a", 41) + `"}`, "invalid_name", 400},
 		{"name with control character", `{"room":"standup","name":"a\u0000b"}`, "invalid_name", 400},
 		{"name with direction override", `{"room":"standup","name":"a\u202eb"}`, "invalid_name", 400},
-		{"unknown preset", `{"room":"standup","name":"Ada","quality":"ultra"}`, "invalid_quality", 400},
+		{"unknown field", `{"room":"standup","name":"Ada","quality":"low"}`, "bad_request", 400},
 		{"unknown field", `{"room":"standup","name":"Ada","admin":true}`, "bad_request", 400},
 		{"not json", `hello`, "bad_request", 400},
 		{"two objects", `{"room":"standup","name":"Ada"}{}`, "bad_request", 400},

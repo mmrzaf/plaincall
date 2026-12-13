@@ -1,11 +1,12 @@
 import { Participant, Room } from 'livekit-client';
-import { append, field, h } from '../dom';
+import { append, field, h, setText } from '../dom';
 import { icon } from '../icons';
 import { MAX_CHAT_LENGTH, MAX_KEPT, type ChatMessage } from '../chat';
 import type { Knock } from '../api';
 import { displayName, initials } from './tiles';
 import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
 import { supportsAudioOutputSelection } from '../devices';
+import { DATA_SAVER_LEVELS, isDataSaver, type DataSaver } from '../media';
 
 /** A side panel with a title and a close button. */
 export class Panel {
@@ -176,7 +177,7 @@ export class PeoplePanel {
 export interface SettingsActions {
   device(kind: 'audioinput' | 'audiooutput' | 'videoinput', deviceId: string): void;
   mirror(on: boolean): void;
-  audioOnly(on: boolean): void;
+  dataSaver(level: DataSaver): void;
 }
 
 /** Device pickers and the few call-wide preferences. */
@@ -184,9 +185,14 @@ export class SettingsPanel {
   readonly panel: Panel;
   private readonly selectors: DeviceSelectors;
   private readonly mirror = h('input', { type: 'checkbox' });
-  private readonly audioOnly = h('input', { type: 'checkbox' });
+  private readonly saver = h(
+    'select',
+    { class: 'input', 'aria-label': 'Data saver' },
+    ...DATA_SAVER_LEVELS.map((level) => h('option', { value: level.id }, level.label)),
+  );
+  private readonly saverHint = h('p', { class: 'muted small field-hint' });
 
-  constructor(actions: SettingsActions, mirror: boolean, onClose: () => void) {
+  constructor(actions: SettingsActions, mirror: boolean, saver: DataSaver, onClose: () => void) {
     this.panel = new Panel('Settings', onClose);
     this.selectors = {
       audioinput: h('select', { class: 'input', 'aria-label': 'Microphone' }),
@@ -198,19 +204,26 @@ export class SettingsPanel {
     }
     this.mirror.checked = mirror;
     this.mirror.addEventListener('change', () => actions.mirror(this.mirror.checked));
-    this.audioOnly.addEventListener('change', () => actions.audioOnly(this.audioOnly.checked));
+    this.saver.value = saver;
+    this.showSaverHint();
+    this.saver.addEventListener('change', () => {
+      if (!isDataSaver(this.saver.value)) return;
+      this.showSaverHint();
+      actions.dataSaver(this.saver.value);
+    });
 
     append(this.panel.body, [
       field('Microphone', this.selectors.audioinput),
       field('Camera', this.selectors.videoinput),
       supportsAudioOutputSelection() ? field('Speaker', this.selectors.audiooutput) : null,
       check(this.mirror, 'Mirror my camera', 'Only changes how you see yourself.'),
-      check(this.audioOnly, 'Audio only', 'Turns off your camera and stops receiving video, to save data.'),
+      field('Data saver', this.saver),
+      this.saverHint,
     ]);
   }
 
-  setAudioOnly(on: boolean): void {
-    this.audioOnly.checked = on;
+  private showSaverHint(): void {
+    setText(this.saverHint, DATA_SAVER_LEVELS.find((level) => level.id === this.saver.value)?.hint ?? '');
   }
 
   async refresh(room: Room): Promise<void> {

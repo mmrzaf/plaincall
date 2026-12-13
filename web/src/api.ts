@@ -1,4 +1,3 @@
-import { DEFAULT_QUALITY, isQuality, type Quality } from './quality';
 
 export type Role = 'member' | 'guest';
 
@@ -7,8 +6,6 @@ export interface JoinGrant {
   url: string;
   token: string;
   role: Role;
-  /** The room's preset, which every browser applies to its video. */
-  quality: Quality;
 }
 
 /** An error reported by the server, or a failure to reach it. */
@@ -69,8 +66,6 @@ export interface JoinRequest {
   name: string;
   /** A member key, to join as a member. */
   key?: string;
-  /** The preset for a room a member starts. An existing room keeps its own. */
-  quality?: Quality;
   /** Continues a pending request to join a locked room. */
   request?: string;
   /** Lets the server hold the request until a host arrives or answers. */
@@ -83,12 +78,11 @@ export interface JoinRequest {
  * "waiting_for_host" or "knocking", and the caller asks again with `wait`,
  * which the server holds until a host arrives or answers.
  */
-export async function join({ room, name, key, quality, request: pending, wait, signal }: JoinRequest): Promise<JoinGrant> {
-  const grant = await request<JoinGrant>('/api/join', {
-    body: { room, name, key: key || undefined, quality: key ? quality : undefined, request: pending, wait },
+export function join({ room, name, key, request: pending, wait, signal }: JoinRequest): Promise<JoinGrant> {
+  return request<JoinGrant>('/api/join', {
+    body: { room, name, key: key || undefined, request: pending, wait },
     signal,
   });
-  return { ...grant, quality: isQuality(grant.quality) ? grant.quality : DEFAULT_QUALITY };
 }
 
 /** Someone asking to join a locked room. */

@@ -48,41 +48,10 @@ const (
 // does not exist.
 var ErrNotFound = errors.New("not found")
 
-// Quality is a room's media preset. A host picks it when starting the room,
-// and every browser in the room applies it to its camera and screen share.
-type Quality string
-
-const (
-	// QualityPresentation favours sharp slides: full-size screen shares at a low
-	// frame rate.
-	QualityPresentation Quality = "presentation"
-	// QualityMeeting favours smooth motion, for demos and video.
-	QualityMeeting Quality = "meeting"
-	// QualityLow saves bandwidth with smaller video and a lower frame rate.
-	QualityLow Quality = "low"
-)
-
-// DefaultQuality is used when a room has no preset.
-const DefaultQuality = QualityPresentation
-
-// ParseQuality reports whether raw names a preset. An empty string means the
-// default.
-func ParseQuality(raw string) (Quality, bool) {
-	switch q := Quality(raw); q {
-	case "":
-		return DefaultQuality, true
-	case QualityPresentation, QualityMeeting, QualityLow:
-		return q, true
-	}
-	return "", false
-}
-
 // Room describes a room as LiveKit reports it.
 type Room struct {
-	// Locked is true while the room refuses new guests.
+	// Locked is true while new guests must ask to join.
 	Locked bool
-	// Quality is the room's preset, or empty when it has none.
-	Quality Quality
 	// Participants is the number of people connected.
 	Participants int
 }
@@ -181,11 +150,10 @@ func (c *Client) Presence(ctx context.Context, room string) (Presence, error) {
 	return presence, nil
 }
 
-// OpenRoom creates room with the given preset and participant limit, or returns
-// the room as it already is. When two hosts start a room at the same moment,
-// the first one's preset wins.
-func (c *Client) OpenRoom(ctx context.Context, room string, quality Quality, maxParticipants int) (Room, error) {
-	metadata, err := json.Marshal(roomMetadata{Quality: quality})
+// OpenRoom creates room, unlocked and with the given participant limit, or
+// returns the room as it already is.
+func (c *Client) OpenRoom(ctx context.Context, room string, maxParticipants int) (Room, error) {
+	metadata, err := json.Marshal(roomMetadata{})
 	if err != nil {
 		return Room{}, err
 	}
@@ -241,7 +209,7 @@ type liveRoom struct {
 // so Participants is left for the caller to fill in.
 func (r liveRoom) info() Room {
 	m := parseMetadata(r.Metadata)
-	return Room{Locked: m.Locked, Quality: m.Quality}
+	return Room{Locked: m.Locked}
 }
 
 // Remove disconnects one participant from room.
@@ -378,17 +346,17 @@ func (c *Client) End(ctx context.Context, room string) error {
 	return c.call(ctx, "DeleteRoom", room, map[string]any{"room": room}, nil)
 }
 
-// SetLocked locks or unlocks room for new guests. The flag lives in the room's
-// metadata next to the preset, so it lasts as long as the room does.
+// SetLocked locks or unlocks room. The flag lives in the room's metadata, so it
+// lasts as long as the room does.
 func (c *Client) SetLocked(ctx context.Context, room string, locked bool) error {
-	info, found, err := c.lookup(ctx, room)
+	_, found, err := c.lookup(ctx, room)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("livekit UpdateRoomMetadata: room does not exist: %w", ErrNotFound)
 	}
-	metadata, err := json.Marshal(roomMetadata{Locked: locked, Quality: info.Quality})
+	metadata, err := json.Marshal(roomMetadata{Locked: locked})
 	if err != nil {
 		return err
 	}
@@ -396,20 +364,15 @@ func (c *Client) SetLocked(ctx context.Context, room string, locked bool) error 
 }
 
 // roomMetadata is what PlainCall keeps in a room's metadata. Browsers read it
-// too: the app looks at "locked" and "quality".
+// too, to show the lock.
 type roomMetadata struct {
-	Locked  bool    `json:"locked"`
-	Quality Quality `json:"quality,omitempty"`
+	Locked bool `json:"locked"`
 }
 
-// parseMetadata reads a room's metadata. Anything unreadable or unknown counts
-// as absent.
+// parseMetadata reads a room's metadata. Anything unreadable counts as absent.
 func parseMetadata(raw string) roomMetadata {
 	var m roomMetadata
 	_ = json.Unmarshal([]byte(raw), &m)
-	if _, ok := ParseQuality(string(m.Quality)); !ok {
-		m.Quality = ""
-	}
 	return m
 }
 
