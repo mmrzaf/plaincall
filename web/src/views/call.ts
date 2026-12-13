@@ -1039,15 +1039,17 @@ function setControl(button: HTMLButtonElement, state: ControlState): void {
   shownControls.set(button, key);
   const { badge } = state;
   button.replaceChildren();
+  // The name comes from the content: the visible label, then what the
+  // badge means, so speech matches what sighted people read.
   append(button, [
     icon(state.icon, 22),
     h('span', { class: 'control-label' }, state.label),
+    badge ? h('span', { class: 'visually-hidden' }, `, ${badge.label}`) : null,
     badge ? h('span', { class: badge.attention ? 'count attention' : 'count', 'aria-hidden': 'true' }, badge.text) : null,
   ]);
   button.classList.toggle('off', state.off === true);
   button.classList.toggle('active', state.active === true);
   button.disabled = state.disabled === true;
-  button.setAttribute('aria-label', badge ? `${state.label}, ${badge.label}` : state.label);
   button.title = state.shortcut ? `${state.label} (${state.shortcut})` : state.label;
   if (state.shortcut) button.setAttribute('aria-keyshortcuts', state.shortcut);
   if (state.expanded === undefined) button.removeAttribute('aria-expanded');
