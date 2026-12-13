@@ -280,6 +280,7 @@ test('keyboard shortcuts work the call, and typing in chat is left alone', async
   await joinCall(host.page, room, 'Hal', { key: needKey() });
   const page = host.page;
 
+  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeEnabled();
   await page.keyboard.press('m');
   await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
   // Hold Space to talk.

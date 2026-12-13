@@ -224,6 +224,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   );
   const sendLimit = new SendLimiter();
   let unread = 0;
+  // Until the lobby's microphone and camera are published, their state is
+  // unknown here, and a toggle would turn them the wrong way.
+  let mediaReady = false;
   let messageCount = 0;
   const chat = new ChatPanel(sendChat, () => openPanel(null));
   const panels: Record<'people' | 'settings' | 'chat', Panel> = { people: people.panel, settings: settings.panel, chat: chat.panel };
@@ -294,12 +297,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       cameraWanted = cameraOn;
       wasSharing = sharing;
     }
-    setControl(micButton, { icon: micOn ? 'mic' : 'micOff', label: micOn ? 'Mute' : 'Unmute', off: !micOn, shortcut: keysFor('microphone') });
+    setControl(micButton, {
+      icon: micOn ? 'mic' : 'micOff',
+      label: micOn ? 'Mute' : 'Unmute',
+      off: !micOn,
+      disabled: !mediaReady,
+      shortcut: keysFor('microphone'),
+    });
     setControl(cameraButton, {
       icon: cameraOn ? 'video' : 'videoOff',
       label: cameraOn ? 'Stop video' : 'Start video',
       off: !cameraOn,
-      disabled: dataSaver === 'audio',
+      disabled: !mediaReady || dataSaver === 'audio',
       shortcut: keysFor('camera'),
     });
     setControl(shareButton, {
@@ -691,10 +700,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     event.preventDefault();
     switch (action) {
       case 'microphone':
-        void toggleMicrophone();
+        if (!micButton.disabled) void toggleMicrophone();
         break;
       case 'camera':
-        if (dataSaver !== 'audio') void toggleCamera();
+        if (!cameraButton.disabled) void toggleCamera();
         break;
       case 'hand':
         void toggleHand();
@@ -984,6 +993,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   document.addEventListener('visibilitychange', keepAwake);
   void keepAwake();
   await publishPreviewTracks();
+  mediaReady = true;
   if (choices.audiooutput && supportsAudioOutputSelection()) {
     await room.switchActiveDevice('audiooutput', choices.audiooutput).catch(() => false);
   }
