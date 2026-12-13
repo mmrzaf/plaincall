@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	// Requests to the API allowed per client address each minute.
-	requestsPerMinute = 120
+	// Requests to the API allowed per client address each minute. Generous
+	// enough for a whole office behind one address to join at once, with
+	// waiting guests' long polls; wrong keys have their own, tighter limit.
+	requestsPerMinute = 600
 	// Wrong keys allowed per client address every ten minutes.
 	keyFailuresPer10Minutes = 10
 	// How long a guest's join request waits for a host or an answer before

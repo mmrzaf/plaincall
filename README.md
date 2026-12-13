@@ -103,7 +103,7 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 - **Keys are passwords.** Anyone with a key is a host everywhere. The browser stores it in local storage, so use the "Forget key" link on shared computers. To revoke someone, remove their entry from `PLAINCALL_KEYS` and restart.
 - **Chat is not stored or logged**, and messages pass through the media server like the video does.
 - **Muting is a request.** A host can mute someone's microphone, and that person can turn it back on.
-- **Wrong keys are rate-limited**: 10 per ten minutes per address.
+- **Wrong keys are rate-limited**: 10 per ten minutes per address. Other API requests are limited to 600 a minute per address, enough for an office behind one address to join at once.
 - **Calls are encrypted between each browser and the media server, not end to end.** The server operator can technically see media.
 - **Screen-share audio** works in Chrome, Edge and other Chromium browsers when sharing a browser tab (and on Windows or ChromeOS, the whole system). Firefox and Safari share video only. Phones cannot share their screens from a browser.
 
