@@ -32,7 +32,9 @@ test('a token issued before the room was locked does not get in', async ({ brows
   await openLobby(intruder.page, room, 'Early');
   await intruder.page.getByRole('button', { name: 'Join call' }).click();
   await expect(intruder.page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
-  expect(await identitiesIn(room)).not.toContain(tokenIdentity(grant.token));
+  const present = await identitiesIn(room);
+  expect(present).toHaveLength(1); // the host
+  expect(present).not.toContain(tokenIdentity(grant.token));
   await expect(tiles(host.page)).toHaveCount(1);
   await intruder.context.close();
   await host.context.close();
@@ -55,7 +57,9 @@ test('a removed guest cannot come back with the same token', async ({ browser })
   await openLobby(guest.page, room, 'Gone');
   await guest.page.getByRole('button', { name: 'Join call' }).click();
   await expect(guest.page.getByRole('alert')).toBeVisible({ timeout: 15_000 });
-  expect(await identitiesIn(room)).not.toContain(identity);
+  const present = await identitiesIn(room);
+  expect(present).toHaveLength(1); // the host
+  expect(present).not.toContain(identity);
   await expect(tiles(host.page)).toHaveCount(1);
   await guest.context.close();
   await host.context.close();
