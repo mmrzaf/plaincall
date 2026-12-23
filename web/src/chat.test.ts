@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT_LENGTH, SendLimiter, cleanChatText, decodeChat, encodeChat } from './chat';
+import { MAX_CHAT_LENGTH, MAX_ENCODED_CHAT, SendLimiter, cleanChatText, decodeChat, encodeChat } from './chat';
 
 describe('chat text', () => {
   it('trims and tidies what people type', () => {
@@ -21,14 +21,16 @@ describe('chat text', () => {
   });
 
   it('ignores anything that is not a chat message', () => {
-    const bytes = (s: string) => new TextEncoder().encode(s);
-    expect(decodeChat(bytes('not json'))).toBeNull();
-    expect(decodeChat(bytes('null'))).toBeNull();
-    expect(decodeChat(bytes('[]'))).toBeNull();
-    expect(decodeChat(bytes('{"text":42}'))).toBeNull();
-    expect(decodeChat(bytes('{"text":"   "}'))).toBeNull();
-    expect(decodeChat(bytes('{"other":"x"}'))).toBeNull();
-    expect(decodeChat(new Uint8Array(MAX_CHAT_LENGTH * 4 + 100))).toBeNull();
+    expect(decodeChat('not json')).toBeNull();
+    expect(decodeChat('null')).toBeNull();
+    expect(decodeChat('[]')).toBeNull();
+    expect(decodeChat('{"text":42}')).toBeNull();
+    expect(decodeChat('{"text":"   "}')).toBeNull();
+    expect(decodeChat('{"other":"x"}')).toBeNull();
+  });
+
+  it('fits the longest message once encoded', () => {
+    expect(encodeChat('\u001f'.repeat(MAX_CHAT_LENGTH)).length).toBeLessThanOrEqual(MAX_ENCODED_CHAT);
   });
 
   it('does not treat markup as anything but text', () => {

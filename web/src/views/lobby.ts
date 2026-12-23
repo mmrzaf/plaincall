@@ -1,5 +1,5 @@
 import { LocalAudioTrack, LocalTrack, LocalVideoTrack, createAudioAnalyser } from 'livekit-client';
-import { ApiError, join, type JoinGrant } from '../api';
+import { ApiError, isPassing, join, type JoinGrant } from '../api';
 import {
   deviceErrorMessage,
   fillDeviceSelect,
@@ -11,6 +11,7 @@ import {
 import { field, h, setText } from '../dom';
 import { icon, setIcon } from '../icons';
 import { brand } from '../brand';
+import { DeviceSlot } from '../deviceSlot';
 import { chimeWav } from '../chime';
 import { storage, type DeviceChoices } from '../storage';
 import type { CallInit } from './call';
@@ -36,8 +37,9 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   let cameraOn = preferences.cameraOn;
   let savedKey = storage.getKey();
 
-  let audio: LocalAudioTrack | undefined;
-  let video: LocalVideoTrack | undefined;
+  const microphone = new DeviceSlot<LocalAudioTrack>();
+  const camera = new DeviceSlot<LocalVideoTrack>();
+  let joined = false; // the call has taken over, and this screen is gone
   let stopMeter: () => void = () => {};
   let attemptId = 0; // changes whenever a join attempt is started or cancelled
   let waitTimer: number | undefined;
@@ -141,6 +143,8 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   }
 
   function renderPreview(): void {
+    const audio = microphone.current;
+    const video = camera.current;
     previewVideo.classList.toggle('mirror', preferences.mirror);
     previewVideo.hidden = !video;
     previewOff.hidden = Boolean(video);
@@ -164,8 +168,8 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
       listDevices('videoinput'),
       listDevices('audiooutput'),
     ]);
-    fillDeviceSelect(micSelect, mics, 'Microphone', currentDevice(audio) ?? choices.audioinput);
-    fillDeviceSelect(cameraSelect, cameras, 'Camera', currentDevice(video) ?? choices.videoinput);
+    fillDeviceSelect(micSelect, mics, 'Microphone', currentDevice(microphone.current) ?? choices.audioinput);
+    fillDeviceSelect(cameraSelect, cameras, 'Camera', currentDevice(camera.current) ?? choices.videoinput);
     fillDeviceSelect(speakerSelect, speakers, 'Speaker', choices.audiooutput);
   }
 
@@ -188,28 +192,25 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   }
 
   async function startMicrophone(): Promise<void> {
-    stopMicrophone();
+    stopMeter();
     try {
-      audio = await openMicrophone(choices.audioinput);
-      if (!micOn) await audio.mute();
-      watchLevel(audio);
+      const track = await microphone.open(async () => {
+        const opened = await openMicrophone(choices.audioinput);
+        if (!micOn) await opened.mute();
+        return opened;
+      });
+      if (track && !joined) watchLevel(track);
     } catch (error) {
       say(deviceErrorMessage(error, 'microphone'), 'error');
     }
     renderPreview();
   }
 
-  function stopMicrophone(): void {
-    stopMeter();
-    audio?.stop();
-    audio = undefined;
-  }
-
   async function startCamera(): Promise<void> {
     stopCamera();
     try {
-      video = await openCamera(choices.videoinput);
-      video.attach(previewVideo);
+      const track = await camera.open(() => openCamera(choices.videoinput));
+      if (!joined) track?.attach(previewVideo);
     } catch (error) {
       say(deviceErrorMessage(error, 'camera'), 'error');
     }
@@ -217,9 +218,8 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   }
 
   function stopCamera(): void {
-    video?.detach(previewVideo);
-    video?.stop();
-    video = undefined;
+    camera.current?.detach(previewVideo);
+    camera.close();
   }
 
   const onDeviceChange = (): void => void refreshDevices();
@@ -227,6 +227,7 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
 
   micButton.addEventListener('click', async () => {
     micOn = !micOn;
+    const audio = microphone.current;
     if (audio) {
       await (micOn ? audio.unmute() : audio.mute());
     } else if (micOn) {
@@ -263,11 +264,11 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
   /** Plays a short chime on the chosen speaker, so people can hear it works. */
   async function playChime(): Promise<void> {
     const url = URL.createObjectURL(chimeWav());
-    const audio = new Audio(url);
-    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
+    const player = new Audio(url);
+    player.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true });
     try {
-      if (choices.audiooutput && 'setSinkId' in audio) await audio.setSinkId(choices.audiooutput);
-      await audio.play();
+      if (choices.audiooutput && 'setSinkId' in player) await player.setSinkId(choices.audiooutput);
+      await player.play();
       setText(notice, 'Playing a chime. If you heard nothing, pick another speaker or turn the volume up.');
     } catch {
       URL.revokeObjectURL(url);
@@ -349,7 +350,6 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     say('');
   }
 
-
   async function attempt(id: number, name: string, key: string, pending?: string, wait = false): Promise<void> {
     let grant: JoinGrant;
     const started = Date.now();
@@ -367,8 +367,8 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
         askAgain(kind, error.request, wait ? Math.max(0, MIN_ASK_MS - (Date.now() - started)) : 0);
         return;
       }
-      // Once waiting, a lost connection to the server is something to ride out.
-      if (!waiting.hidden && error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+      // Once waiting, a server that is away or busy is something to ride out.
+      if (!waiting.hidden && error instanceof ApiError && isPassing(error)) {
         askAgain('offline', pending, RETRY_MS);
         return;
       }
@@ -389,13 +389,25 @@ export function showLobby(root: HTMLElement, room: string, onJoined: (init: Call
     inFlight = undefined;
 
     if (key) storage.setKey(key);
-    stopWatching();
-    onJoined({ room, name, grant, key: grant.role === 'member' ? key : '', audio, video, choices, cameraOn, micOn });
+    handOver();
+    onJoined({
+      room,
+      name,
+      grant,
+      key: grant.role === 'member' ? key : '',
+      audio: microphone.settled(),
+      video: camera.settled(),
+      choices,
+      cameraOn,
+      micOn,
+    });
   }
 
-  /** Stops watching for changes, but leaves the tracks open for the call. */
-  function stopWatching(): void {
+  /** Stops watching and showing the devices, but leaves them open for the call. */
+  function handOver(): void {
+    joined = true;
     stopMeter();
+    camera.current?.detach(previewVideo);
     navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
   }
 

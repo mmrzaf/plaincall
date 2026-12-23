@@ -22,6 +22,7 @@ PlainCall makes no requests to third parties: no analytics, fonts, CDNs or error
 - When someone joins, LiveKit tells PlainCall through a signed webhook, and PlainCall disconnects anyone who should not be there: a removed person, or a guest who was not admitted to a locked room. This also covers tokens issued before the lock. A removal is remembered for fifteen minutes, longer than any token the person could still hold.
 - PlainCall keeps locks, removals and requests in memory. After a restart it reads rooms back from LiveKit, and a locked room then admits only the people already in it.
 - Roles travel inside the token LiveKit checks, as the `role` attribute. Participants cannot change their own attributes, so a guest cannot pose as a host.
+- LiveKit names the sender of every chat message and raised hand, so nobody can write as someone else. Hosts read the list of people asking to join from PlainCall itself, never from a message in the call.
 
 ## Keys
 

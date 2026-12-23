@@ -60,6 +60,7 @@ export class PeoplePanel {
     this.knockList,
   );
   private shownKnocks = '';
+  private shownLock: boolean | undefined;
   private readonly rows = new Map<string, PersonRow>();
   private readonly muteAllButton = h('button', { class: 'btn wide', type: 'button' }, icon('micOff', 18), 'Mute all guests');
   private readonly lockButton = h('button', { class: 'btn wide', type: 'button' });
@@ -92,7 +93,10 @@ export class PeoplePanel {
   update(room: Room, locked: boolean, busy: boolean, knocks: Knock[], hands: Hands): void {
     this.showKnocks(knocks);
     if (this.isMember) {
-      this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
+      if (this.shownLock !== locked) {
+        this.shownLock = locked;
+        this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
+      }
       this.muteAllButton.disabled = busy;
       this.lockButton.disabled = busy;
       this.endButton.disabled = busy;
@@ -316,7 +320,6 @@ function check(input: HTMLInputElement, label: string, hint: string): HTMLElemen
   return h('label', { class: 'check' }, input, text);
 }
 
-
 /** The room's chat. Messages last only as long as the call. */
 export class ChatPanel {
   readonly panel: Panel;
@@ -374,7 +377,7 @@ export class ChatPanel {
       h(
         'li',
         { class: `chat-message${message.mine ? ' mine' : ''}${sameSender ? ' follow' : ''}` },
-        sameSender ? null : h('div', { class: 'chat-meta' }, h('span', { class: 'chat-name' }, message.mine ? 'You' : message.name), h('time', null, time)),
+        h('div', { class: 'chat-meta' }, h('span', { class: 'chat-name' }, message.mine ? 'You' : message.name), h('time', null, time)),
         h('p', { class: 'chat-text' }, message.text),
       ),
     );

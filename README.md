@@ -88,7 +88,7 @@ The web app is the only intended client.
 | `POST /api/rooms/{room}/mute` | `{"identity"}` or `{"all": true}` | Mutes one person's microphone, or every guest's. Needs a key. People can unmute themselves. |
 | `POST /api/rooms/{room}/lock` | `{"locked": true}` | Locks or unlocks the room. Needs a key. |
 | `POST /api/rooms/{room}/end` | none | Ends the call for everyone. Needs a key. |
-| `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also receive this list as a data message on the `plaincall.knocks` topic whenever it changes. |
+| `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also get a data message on the `plaincall.knocks` topic whenever it changes. A participant could forge that message, so treat it as a hint to read the list again. |
 | `POST /api/rooms/{room}/knocks/{id}` | `{"admit": true}` or `false` | Lets the person in or turns them away. Needs a key. |
 | `POST /api/livekit/webhook` | LiveKit event | Receives LiveKit's signed webhooks. Anything not signed with the LiveKit API secret is refused. |
 | `GET /healthz` | | `ok` while the process runs. The container health check uses it. |

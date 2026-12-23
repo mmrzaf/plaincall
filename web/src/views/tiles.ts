@@ -1,6 +1,6 @@
 import { Participant, Room, Track } from 'livekit-client';
 import { h, setText } from '../dom';
-import { icon } from '../icons';
+import { icon, setIcon } from '../icons';
 import { computeGrid } from '../layout';
 
 const GAP = 10;
@@ -24,6 +24,8 @@ export interface StageState {
   mirrorSelf: boolean;
   /** The person shown large by this viewer, if any. */
   pinned?: string;
+  /** Whether this browser is in the call, not still joining it or cut off from it. */
+  connected: boolean;
   /** Whoever has a hand up. */
   hands: { has(identity: string): boolean };
 }
@@ -118,7 +120,7 @@ export class Stage {
       if (tile.pin) {
         tile.pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Pin'} ${displayName(participant)}`);
         tile.pin.setAttribute('aria-pressed', String(pinned));
-        tile.pin.replaceChildren(icon(pinned ? 'pinOff' : 'pin', 16));
+        setIcon(tile.pin, pinned ? 'pinOff' : 'pin', 16);
       }
     });
     placeInOrder(this.grid, cameraTiles.map((tile) => tile.el));
@@ -158,7 +160,7 @@ export class Stage {
     if (this.moveSelf.parentElement !== self.media) self.media.append(this.moveSelf);
     this.moveSelf.hidden = !cornered;
     this.el.classList.toggle('alone', cornered && others === 0);
-    this.waiting.hidden = !(cornered && others === 0);
+    this.waiting.hidden = !(cornered && others === 0 && state.connected);
     this.tileCount = cornered ? 1 : participants.length;
     this.fit();
   }
@@ -225,9 +227,9 @@ function createTile(identity: string, className: string, onPin?: (identity: stri
     ? h(
         'button',
         { class: 'tile-pin', type: 'button', onclick: () => onPin(identity) },
-        icon(pinned ? 'pinOff' : 'pin', 16),
       )
     : undefined;
+  if (pin) setIcon(pin, pinned ? 'pinOff' : 'pin', 16);
   const media = h('div', { class: 'tile-media' }, video, avatar, pin);
   // The avatar stays until a picture arrives, so a tile is never a black box.
   const showPicture = (): void => {

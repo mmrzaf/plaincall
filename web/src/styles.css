@@ -814,7 +814,7 @@ video {
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--accent-soft);
-  color: #bcd0ff;
+  color: color-mix(in srgb, var(--accent) 30%, white);
   font-size: clamp(1rem, 3vw, 1.7rem);
   font-weight: 600;
   user-select: none;
@@ -1138,6 +1138,11 @@ video {
 
 .chat-message.follow {
   padding-top: 0;
+}
+
+/* The oldest message kept says who wrote it, even when it was a follow-up. */
+.chat-message.follow:not(:first-child) .chat-meta {
+  display: none;
 }
 
 .chat-meta {

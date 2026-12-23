@@ -1,8 +1,10 @@
-// Chat travels as small data messages between the browsers in a room. Nothing
+// Chat travels as small messages between the browsers in a room. Nothing
 // is stored: people who join later do not see earlier messages.
 
 export const CHAT_TOPIC = 'chat';
 export const MAX_CHAT_LENGTH = 500;
+/** The longest encoded message. JSON writes some characters as six, such as \u001f. */
+export const MAX_ENCODED_CHAT = MAX_CHAT_LENGTH * 6 + 64;
 /** How many messages a person can send in `RATE_WINDOW_MS`. */
 const RATE_LIMIT = 5;
 const RATE_WINDOW_MS = 5000;
@@ -25,15 +27,14 @@ export function cleanChatText(raw: string): string | null {
   return text === '' ? null : text.slice(0, MAX_CHAT_LENGTH);
 }
 
-export function encodeChat(text: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(JSON.stringify({ text }));
+export function encodeChat(text: string): string {
+  return JSON.stringify({ text });
 }
 
-/** Reads a received message. Anything malformed or oversized is ignored. */
-export function decodeChat(payload: Uint8Array): string | null {
-  if (payload.byteLength > MAX_CHAT_LENGTH * 4 + 64) return null;
+/** Reads a received message. Anything malformed is ignored. */
+export function decodeChat(message: string): string | null {
   try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(payload));
+    const parsed: unknown = JSON.parse(message);
     if (typeof parsed !== 'object' || parsed === null) return null;
     const text = (parsed as { text?: unknown }).text;
     return typeof text === 'string' ? cleanChatText(text) : null;
