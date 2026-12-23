@@ -27,7 +27,7 @@ PlainCall makes no requests to third parties: no analytics, fonts, CDNs or error
 
 - A member key is a password for every room. Give each person their own, so one can be revoked by removing it from `PLAINCALL_KEYS` and restarting.
 - The browser stores a host's key in local storage so it is typed once. On a shared computer, use "Forget key".
-- Ten wrong keys per address in ten minutes lock that address out for the rest of the window. Other API requests are limited to 600 a minute per address.
+- Ten wrong keys per address in ten minutes lock that address out for the rest of the window. Other API requests are limited to 600 a minute per address. An IPv6 `/64` network counts as one address, since one connection usually gets all of it.
 
 ## Coming back after a dropped connection
 

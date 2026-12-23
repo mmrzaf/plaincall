@@ -68,7 +68,7 @@ type answerRequest struct {
 // limited applies the per-address request limit to an API handler.
 func (s *Server) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.requests.Allow(s.clientIP(r)) {
+		if !s.requests.Allow(s.limitKey(r)) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests. Wait a moment and try again.")
 			return
 		}
@@ -220,14 +220,14 @@ func (s *Server) memberRequest(w http.ResponseWriter, r *http.Request) (room, la
 // authenticate checks a member key. Repeated wrong keys from one address are
 // refused for a while, so a key cannot be guessed by trial.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, key string) (label string, ok bool) {
-	ip := s.clientIP(r)
-	if s.failures.Blocked(ip) {
+	client := s.limitKey(r)
+	if s.failures.Blocked(client) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many wrong keys. Try again later.")
 		return "", false
 	}
 	label, ok = s.cfg.Keys.Match(key)
 	if !ok {
-		s.failures.Allow(ip)
+		s.failures.Allow(client)
 		writeError(w, http.StatusUnauthorized, "invalid_key", "That key is not valid.")
 		return "", false
 	}

@@ -446,14 +446,15 @@ func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name  string
 		trust bool
-		xff   string
+		xff   []string
 		want  string
 	}{
-		{"direct", false, "", "192.0.2.1"},
-		{"header ignored when not trusted", false, "203.0.113.9", "192.0.2.1"},
-		{"last entry when trusted", true, "6.6.6.6, 203.0.113.9", "203.0.113.9"},
-		{"single entry when trusted", true, "203.0.113.9", "203.0.113.9"},
-		{"no header when trusted", true, "", "192.0.2.1"},
+		{"direct", false, nil, "192.0.2.1"},
+		{"header ignored when not trusted", false, []string{"203.0.113.9"}, "192.0.2.1"},
+		{"last entry when trusted", true, []string{"6.6.6.6, 203.0.113.9"}, "203.0.113.9"},
+		{"single entry when trusted", true, []string{"203.0.113.9"}, "203.0.113.9"},
+		{"last line when the proxy adds its own", true, []string{"6.6.6.6", "203.0.113.9"}, "203.0.113.9"},
+		{"no header when trusted", true, nil, "192.0.2.1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -461,13 +462,29 @@ func TestClientIP(t *testing.T) {
 			s := New(Options{Config: config.Config{TrustProxyHeaders: tt.trust}, LiveKit: h.lk})
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.RemoteAddr = "192.0.2.1:5555"
-			if tt.xff != "" {
-				req.Header.Set("X-Forwarded-For", tt.xff)
+			for _, line := range tt.xff {
+				req.Header.Add("X-Forwarded-For", line)
 			}
 			if got := s.clientIP(req); got != tt.want {
 				t.Errorf("clientIP = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLimitKey(t *testing.T) {
+	s := New(Options{Config: config.Config{}, LiveKit: &fakeLiveKit{}})
+	for remote, want := range map[string]string{
+		"192.0.2.1:5555":              "192.0.2.1",
+		"[2001:db8:1:2:3:4:5:6]:5555": "2001:db8:1:2::/64",
+		"[2001:db8:1:2:9:9:9:9]:5555": "2001:db8:1:2::/64",
+		"[::ffff:192.0.2.1]:5555":     "::ffff:192.0.2.1",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = remote
+		if got := s.limitKey(req); got != want {
+			t.Errorf("limitKey(%s) = %q, want %q", remote, got, want)
+		}
 	}
 }
 

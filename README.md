@@ -74,7 +74,7 @@ PlainCall reads environment variables.
 | `PLAINCALL_ADDR` | no | Listen address. Default `:8080`. |
 | `PLAINCALL_MAX_PARTICIPANTS` | no | People per room, 2 to 500. Default `20`. A full room tells the next person it is full. |
 | `PLAINCALL_METRICS_ADDR` | no | A second listen address, such as `:9090`, serving Prometheus metrics at `/metrics`. Off by default. Keep it off the public network. See [Monitoring](docs/DEPLOYMENT.md#monitoring). |
-| `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the client address from `X-Forwarded-For`. Default `false`. |
+| `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the last address in `X-Forwarded-For`, the one your own proxy adds. Default `false`. |
 | `PLAINCALL_BRAND_NAME`, `_NOTICE`, `_ACCENT`, `_LOGO`, `_FAVICON` | no | Present PlainCall under your own name, colour and images. See [Branding](docs/DEPLOYMENT.md#branding). |
 
 ## HTTP API
@@ -105,7 +105,7 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 - **Keys are passwords.** Anyone with a key is a host everywhere. The browser stores it in local storage, so use the "Forget key" link on shared computers. To revoke someone, remove their entry from `PLAINCALL_KEYS` and restart.
 - **Chat is not stored or logged**, and messages pass through the media server like the video does.
 - **Muting is a request.** A host can mute someone's microphone, and that person can turn it back on.
-- **Wrong keys are rate-limited**: 10 per ten minutes per address. Other API requests are limited to 600 a minute per address, enough for an office behind one address to join at once.
+- **Wrong keys are rate-limited**: 10 per ten minutes per address. Other API requests are limited to 600 a minute per address, enough for an office behind one address to join at once. An IPv6 `/64` network counts as one address.
 - **Calls are encrypted between each browser and the media server, not end to end.** The server operator can technically see media.
 - **Screen-share audio** works in Chrome, Edge and other Chromium browsers when sharing a browser tab (and on Windows or ChromeOS, the whole system). Firefox and Safari share video only. Phones cannot share their screens from a browser.
 

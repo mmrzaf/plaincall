@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -169,13 +170,25 @@ func (s *Server) Handler() http.Handler {
 	return s.recoverer(s.securityHeaders(s.logRequests(mux)))
 }
 
-// clientIP returns the address used to rate-limit a request.
+// limitKey names who a request counts against. An IPv6 client is its /64: that
+// is one network, like one IPv4 address, and anyone on it can pick a new
+// address within it for every request.
+func (s *Server) limitKey(r *http.Request) string {
+	ip := s.clientIP(r)
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return ip
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
+// clientIP returns the address a request came from.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxyHeaders {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			// The last entry is the one added by our own proxy; earlier
-			// entries are supplied by the client and cannot be trusted.
-			parts := strings.Split(forwarded, ",")
+		// The last entry of the last line is the one added by our own proxy;
+		// earlier ones are supplied by the client and cannot be trusted.
+		if lines := r.Header.Values("X-Forwarded-For"); len(lines) > 0 {
+			parts := strings.Split(lines[len(lines)-1], ",")
 			if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
 				return ip
 			}
