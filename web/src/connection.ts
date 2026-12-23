@@ -25,8 +25,10 @@ export function describeConnectError(error: unknown): Explanation {
     case ConnectionErrorReason.LeaveRequest:
       return describeEnd(error.context as DisconnectReason | undefined);
     case ConnectionErrorReason.InternalError:
-      // The call server answered, but audio and video could not get through.
-      if (/pc connection|could not establish/i.test(error.message)) {
+      // The call server answered, but audio and video could not get through. A
+      // failure to reach the call server itself reads much the same, but names
+      // the signal connection.
+      if (/pc connection|connection, state:/i.test(error.message)) {
         return {
           title: 'Audio and video could not get through',
           message:
