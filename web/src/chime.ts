@@ -1,4 +1,19 @@
-/** A short two-note chime as a WAV file, for testing speakers. */
+/** Plays the chime on a speaker, or on the default one. Fails when the browser cannot. */
+export async function playChime(speaker?: string): Promise<void> {
+  const url = URL.createObjectURL(chimeWav());
+  const player = new Audio(url);
+  const release = (): void => URL.revokeObjectURL(url);
+  player.addEventListener('ended', release, { once: true });
+  try {
+    if (speaker && 'setSinkId' in player) await player.setSinkId(speaker);
+    await player.play();
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/** A short two-note chime as a WAV file. */
 export function chimeWav(sampleRate = 24000): Blob {
   const notes = [
     { frequency: 660, seconds: 0.18 },

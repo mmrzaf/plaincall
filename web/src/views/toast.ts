@@ -9,7 +9,8 @@ export class Toast {
   readonly el = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite', hidden: true });
   private timer: number | undefined;
 
-  show(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
+  /** Shows a message. Returns a way to take it away early, which does nothing once another has replaced it. */
+  show(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): () => void {
     this.el.replaceChildren();
     append(this.el, [
       h('span', null, text),
@@ -31,6 +32,10 @@ export class Toast {
     this.el.className = `toast ${kind}`;
     this.el.hidden = false;
     window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => (this.el.hidden = true), action ? ACTION_TOAST_MS : TOAST_MS);
+    const timer = window.setTimeout(() => (this.el.hidden = true), action ? ACTION_TOAST_MS : TOAST_MS);
+    this.timer = timer;
+    return () => {
+      if (this.timer === timer) this.el.hidden = true;
+    };
   }
 }

@@ -249,7 +249,7 @@ test('copy link puts the room address on the clipboard', async ({ browser }) => 
   const room = randomRoom();
   const { context, page } = await newUser(browser, { preferences: noMedia });
   await joinCall(page, room, 'Hal', { key });
-  await page.getByRole('banner').getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('button', { name: 'Copy link' }).click();
   await expect(page.locator('.toast')).toContainText('Link copied');
   const origin = new URL(page.url()).origin;
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/${room}`);

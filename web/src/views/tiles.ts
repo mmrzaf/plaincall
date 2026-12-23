@@ -102,6 +102,11 @@ export class Stage {
     tile.addEventListener('pointercancel', drop);
   }
 
+  /** Whether the stage offers the link, because nobody else is here. */
+  get inviting(): boolean {
+    return !this.waiting.hidden;
+  }
+
   destroy(): void {
     this.observer.disconnect();
   }
@@ -159,6 +164,8 @@ export class Stage {
     self.el.dataset['corner'] = this.corner;
     if (this.moveSelf.parentElement !== self.media) self.media.append(this.moveSelf);
     this.moveSelf.hidden = !cornered;
+    // With one other person, who fills the stage already, pinning changes nothing.
+    for (const tile of cameraTiles) if (tile.pin) tile.pin.hidden = cornered;
     this.el.classList.toggle('alone', cornered && others === 0);
     this.waiting.hidden = !(cornered && others === 0 && state.connected);
     this.tileCount = cornered ? 1 : participants.length;
@@ -192,7 +199,7 @@ export class Stage {
         hand ? badge('hand', 'Hand raised', 'hand') : null,
         participant.attributes['role'] === 'member' ? badge('crown', 'Host') : null,
         participant.isMicrophoneEnabled ? null : badge('micOff', 'Muted'),
-        quality === 'poor' || quality === 'lost' ? badge('signalLow', 'Poor connection', 'warn') : null,
+        quality === 'poor' || quality === 'lost' ? badge('signal', 'Poor connection', 'warn weak') : null,
       ].filter((node): node is HTMLElement => node !== null),
     );
   }
@@ -258,7 +265,7 @@ function screenTrack(participant: Participant): Track | undefined {
   return publication && !publication.isMuted ? publication.track : undefined;
 }
 
-function badge(name: 'crown' | 'hand' | 'micOff' | 'signalLow', title: string, kind = ''): HTMLElement {
+function badge(name: 'crown' | 'hand' | 'micOff' | 'signal', title: string, kind = ''): HTMLElement {
   return h('span', { class: `badge ${kind}`.trim(), title }, icon(name, 14));
 }
 

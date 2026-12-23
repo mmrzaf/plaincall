@@ -32,7 +32,9 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Pinning** shows one person large for the viewer who pinned them. It changes nothing for anyone else.
 
-**Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. If every host leaves, guests already in the call stay until they leave or a host ends it.
+**Closing the tab** during a call with others asks first, for hosts and for whoever is sharing their screen.
+
+**Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. A chime and the tab's title point out a request to hosts, and tell a guest who had to wait that they are in; Settings can turn the chime off. If every host leaves, guests already in the call stay until they leave or a host ends it.
 
 ## Quick start for development
 

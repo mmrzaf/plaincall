@@ -13,7 +13,7 @@ icon: IconName;
   /** The keyboard shortcut, shown as a tooltip and told to screen readers. */
   shortcut?: string;
   /** A small count on the button, with what it means for screen readers. */
-  badge?: { text: string; label: string; attention?: boolean };
+  badge?: { text: string; label: string; kind?: 'attention' | 'quiet' };
 }
 
 /** Makes a button for the control bar. */
@@ -36,7 +36,7 @@ export function setControl(button: HTMLButtonElement, state: ControlState): void
     icon(state.icon, 22),
     h('span', { class: 'control-label' }, state.label),
     badge ? h('span', { class: 'visually-hidden' }, `, ${badge.label}`) : null,
-    badge ? h('span', { class: badge.attention ? 'count attention' : 'count', 'aria-hidden': 'true' }, badge.text) : null,
+    badge ? h('span', { class: `count ${badge.kind ?? ''}`.trim(), 'aria-hidden': 'true' }, badge.text) : null,
   ]);
   button.classList.toggle('off', state.off === true);
   button.classList.toggle('active', state.active === true);

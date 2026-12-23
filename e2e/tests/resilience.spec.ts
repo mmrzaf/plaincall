@@ -88,6 +88,9 @@ test('a click lands even when the call redraws under it, and a question closes w
   const guest = await newUser(browser, { preferences: { ...noMedia, micOn: true } });
   await joinCall(host.page, room, 'Hal', { key: needKey() });
   await joinCall(guest.page, room, 'Gus', { count: 2 });
+  // Pins appear from three people on.
+  const third = await newUser(browser, { preferences: noMedia });
+  await joinCall(third.page, room, 'Olu', { count: 3 });
 
   // Press on the pin's icon, let someone's microphone change, then release.
   const gus = tile(host.page, 'Gus');
@@ -103,13 +106,13 @@ test('a click lands even when the call redraws under it, and a question closes w
   await host.page.getByRole('button', { name: 'End call for everyone' }).click();
   await expect(host.page.getByRole('dialog')).toBeVisible();
   const other = await newUser(browser, { preferences: noMedia });
-  await joinCall(other.page, room, 'Hana', { key: needKey(), count: 3 });
+  await joinCall(other.page, room, 'Hana', { key: needKey(), count: 4 });
   await openPeople(other.page);
   await other.page.getByRole('button', { name: 'End call for everyone' }).click();
   await other.page.getByRole('button', { name: 'End call', exact: true }).click();
   await expect(host.page.getByRole('heading', { name: 'The call has ended' })).toBeVisible();
   await expect(host.page.getByRole('dialog')).toHaveCount(0);
-  for (const u of [host, guest, other]) await u.context.close();
+  for (const u of [host, guest, third, other]) await u.context.close();
 });
 
 test('a guest keeps waiting when the server is busy', async ({ browser }) => {

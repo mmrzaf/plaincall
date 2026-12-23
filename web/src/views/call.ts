@@ -45,6 +45,7 @@ import {
   type DataSaver,
 } from '../media';
 import { brand } from '../brand';
+import { playChime } from '../chime';
 import { roomUrl } from '../rooms';
 import { HAND_TOPIC, Hands, MAX_ENCODED_HAND, decodeHand, encodeHand, type HandMessage } from '../hands';
 import { onMessage, sendMessage } from '../messages';
@@ -74,6 +75,8 @@ export interface CallInit {
   choices: DeviceChoices;
   cameraOn: boolean;
   micOn: boolean;
+  /** Whether the person had to wait to get in, and may be looking elsewhere by now. */
+  waited: boolean;
 }
 
 /** Data-message topic on which the server tells hosts that the join requests changed. */
@@ -113,6 +116,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const inUse: Partial<Record<'microphone' | 'camera', string>> = {};
 
   const room = new Room({
+    // The library would hang up before the browser asks whether to leave. This
+    // page does it once it really goes away.
+    disconnectOnPageLeave: false,
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
     adaptiveStream: { pixelDensity: 'screen' },
     dynacast: true,
@@ -198,9 +204,12 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         storage.setPreferences({ ...storage.getPreferences(), mirror });
         schedule();
       },
+      sounds: (on) => storage.setPreferences({ ...storage.getPreferences(), sounds: on }),
       dataSaver: (level) => void setDataSaver(level),
+      shortcuts: showShortcuts,
     },
     mirror,
+    storage.getPreferences().sounds,
     dataSaver,
     () => openPanel(null),
   );
@@ -210,6 +219,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     {
       changed: (arrived) => {
         pointOut(arrived);
+        // Redraws wait while the tab is hidden, which is when its title matters.
+        showTitle(requests.pending.length);
         schedule();
       },
       failed: (error) => toast(memberFailure(error), 'error'),
@@ -250,8 +261,6 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       announcer,
     ),
   );
-  document.title = `${init.room} · ${brand().name}`;
-
   // ---- Rendering ----------------------------------------------------------
 
   /** Redraws on the next animation frame, however many events arrive before it. */
@@ -261,6 +270,21 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       frame = 0;
       render();
     });
+  }
+
+  /** Chimes for something worth coming back to this tab for, unless the person turned sounds off. */
+  function chime(): void {
+    if (storage.getPreferences().sounds) void playChime(room.getActiveDevice('audiooutput')).catch(() => undefined);
+  }
+
+  // Someone let in while looking at another tab finds it by its title.
+  let unseen = false;
+
+  /** The tab's title says what needs attention, for people looking at another one. */
+  function showTitle(asking: number): void {
+    const news = asking > 0 ? `(${asking}) Asking to join · ` : unseen ? 'You are in · ' : '';
+    const title = `${news}${init.room} · ${brand().name}`;
+    if (document.title !== title) document.title = title;
   }
 
   function isLocked(): boolean {
@@ -282,6 +306,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
     const asking = requests.pending;
     people.update(room, locked, memberBusy, asking, hands);
+    showTitle(asking.length);
+    // The empty stage offers the link already.
+    copyButton.hidden = stage.inviting;
     const microphone = local.getTrackPublication(Track.Source.Microphone)?.track;
     mutedSpeech.watch(microphone instanceof LocalAudioTrack && !local.isMicrophoneEnabled ? microphone : undefined);
     noticeDeviceChange('microphone', Track.Source.Microphone);
@@ -334,8 +361,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       shortcut: keysFor('people'),
       badge:
         asking.length > 0
-          ? { text: String(asking.length), label: `${asking.length} asking to join`, attention: true }
-          : { text: String(everyone), label: `${everyone} in the call` },
+          ? { text: String(asking.length), label: `${asking.length} asking to join`, kind: 'attention' }
+          : { text: String(everyone), label: `${everyone} in the call`, kind: 'quiet' },
     });
     setControl(settingsButton, { icon: 'settings', label: 'Settings', active: settings.panel.open, expanded: settings.panel.open });
     setControl(leaveButton, { icon: 'phoneOff', label: 'Leave' });
@@ -350,6 +377,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       if (!open && panel.open && panel.el.contains(document.activeElement)) panelButtons[name].focus();
       panel.open = open;
     }
+    if (people.panel.open) dismissRequest(); // the list says it now
     // Measured only while Settings is open.
     measuring.abort();
     if (settings.panel.open) {
@@ -579,11 +607,16 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   const toggleLock = (): Promise<void> => asMember(() => setRoomLocked(init.room, !isLocked(), init.key));
 
+  let dismissRequest = (): void => {};
+
   /** Tells a host who has just asked to join, unless the list is in view. */
   function pointOut(arrived: Knock[]): void {
-    const [first, ...others] = arrived;
+    const waiting = requests.pending.length;
+    if (waiting === 0) dismissRequest();
+    const first = arrived[0];
+    if (first) chime();
     if (!first || people.panel.open) return;
-    toast(others.length > 0 ? `${first.name} and ${others.length} more are asking to join.` : `${first.name} is asking to join.`, 'info', {
+    dismissRequest = toast(waiting > 1 ? `${first.name} and ${waiting - 1} more are asking to join.` : `${first.name} is asking to join.`, 'info', {
       label: 'Review',
       run: () => openPanel('people'),
     });
@@ -665,6 +698,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     if (event.key === ' ') stopTalking();
   }, { signal: over.signal });
   window.addEventListener('blur', stopTalking, { signal: over.signal });
+
+  document.addEventListener('visibilitychange', () => {
+    unseen = unseen && document.hidden;
+    schedule();
+  }, { signal: over.signal });
+  // Closing the tab by accident ends more than one's own part for a host and
+  // for whoever is sharing, so the browser asks them first.
+  window.addEventListener('beforeunload', (event) => {
+    const missed = isMember || local.isScreenShareEnabled;
+    if (joined && !leaving && missed && room.remoteParticipants.size > 0) event.preventDefault();
+  }, { signal: over.signal });
+  window.addEventListener('pagehide', () => void room.disconnect(), { signal: over.signal });
 
   function showShortcuts(): void {
     infoDialog(
@@ -884,6 +929,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     if (ended) return;
     joined = true;
     storage.addRecentRoom(init.room);
+    if (init.waited) {
+      chime();
+      unseen = document.hidden;
+      showTitle(0);
+    }
   } catch (error) {
     if (leaving) finish(describeEnd(DisconnectReason.CLIENT_INITIATED));
     else finish(describeConnectError(error), 'Try again');
