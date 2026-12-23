@@ -39,8 +39,8 @@ describe('hand messages', () => {
   it('round-trip and refuse junk', () => {
     expect(decodeHand(encodeHand({ raised: true }))).toEqual({ raised: true });
     expect(decodeHand(encodeHand({ raised: false, identity: 'p_gus' }))).toEqual({ raised: false, identity: 'p_gus' });
-    expect(decodeHand(new TextEncoder().encode('{"raised":"yes"}'))).toBeNull();
-    expect(decodeHand(new TextEncoder().encode('{"raised":true,"identity":7}'))).toBeNull();
-    expect(decodeHand(new TextEncoder().encode('nope'))).toBeNull();
+    expect(decodeHand('{"raised":"yes"}')).toBeNull();
+    expect(decodeHand('{"raised":true,"identity":7}')).toBeNull();
+    expect(decodeHand('nope')).toBeNull();
   });
 });

@@ -36,6 +36,20 @@ test('chat reaches everyone, shows who sent it, and counts unread messages', asy
   await expect(chatPanel(guest.page).locator('.chat-message').last().locator('.chat-text')).toHaveText('<b>hi</b>\nsecond line');
   await expect(chatPanel(guest.page).locator('.chat-message b')).toHaveCount(0);
 
+  // Messages in a row from one person show the name once.
+  await host.page.getByLabel('Message', { exact: true }).fill('and another');
+  await host.page.getByRole('button', { name: 'Send' }).click();
+  await expect(chatPanel(guest.page).locator('.chat-message')).toHaveCount(3);
+  await expect(chatPanel(guest.page).locator('.chat-name').last()).toBeHidden();
+
+  // Web addresses can be followed, without telling the site where from.
+  await host.page.getByLabel('Message', { exact: true }).fill('the plan: https://example.com/plan.');
+  await host.page.getByRole('button', { name: 'Send' }).click();
+  const link = chatPanel(guest.page).getByRole('link', { name: 'https://example.com/plan', exact: true });
+  await expect(link).toHaveAttribute('href', 'https://example.com/plan');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(link).toHaveAttribute('target', '_blank');
+
   // Someone who joins later sees no earlier messages.
   await joinCall(late.page, room, 'Lee', { count: 3 });
   await late.page.getByRole('button', { name: 'Chat' }).click();

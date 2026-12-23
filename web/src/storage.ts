@@ -30,9 +30,11 @@ export interface Preferences {
   micOn: boolean;
   cameraOn: boolean;
   mirror: boolean;
+  /** Chime when someone asks to join, and when a wait to get in is over. */
+  sounds: boolean;
 }
 
-const DEFAULT_PREFERENCES: Preferences = { micOn: true, cameraOn: true, mirror: true };
+const DEFAULT_PREFERENCES: Preferences = { micOn: true, cameraOn: true, mirror: true, sounds: true };
 
 export const storage = {
   getName: (): string => read('name') ?? '',
@@ -76,7 +78,7 @@ export const storage = {
       const source = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
       const flag = (name: keyof Preferences): boolean =>
         typeof source[name] === 'boolean' ? (source[name] as boolean) : DEFAULT_PREFERENCES[name];
-      return { micOn: flag('micOn'), cameraOn: flag('cameraOn'), mirror: flag('mirror') };
+      return { micOn: flag('micOn'), cameraOn: flag('cameraOn'), mirror: flag('mirror'), sounds: flag('sounds') };
     } catch {
       return { ...DEFAULT_PREFERENCES };
     }

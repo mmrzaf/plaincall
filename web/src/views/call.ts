@@ -15,17 +15,15 @@ import {
 } from 'livekit-client';
 import {
   ApiError,
-  answerKnock,
   endRoom,
+  isPassing,
   join,
-  listKnocks,
   muteGuests,
   muteParticipant,
   removeParticipant,
   setRoomLocked,
   type JoinGrant,
   type Knock,
-  type KnockList,
 } from '../api';
 import { describeConnectError, describeEnd, rejoinDelay, shouldRejoin, type Explanation } from '../connection';
 import {
@@ -35,8 +33,8 @@ import {
   microphoneOptions,
   supportsAudioOutputSelection,
 } from '../devices';
-import { append, confirmDialog, h, infoDialog, setText } from '../dom';
-import { icon, type IconName } from '../icons';
+import { closeDialogs, confirmDialog, h, infoDialog, setText } from '../dom';
+import { icon } from '../icons';
 import {
   CAMERA_PUBLISH,
   SHARE_MODES,
@@ -47,23 +45,22 @@ import {
   type DataSaver,
 } from '../media';
 import { brand } from '../brand';
+import { playChime } from '../chime';
 import { roomUrl } from '../rooms';
-import { HAND_TOPIC, Hands, decodeHand, encodeHand, type HandMessage } from '../hands';
+import { HAND_TOPIC, Hands, MAX_ENCODED_HAND, decodeHand, encodeHand, type HandMessage } from '../hands';
+import { onMessage, sendMessage } from '../messages';
+import { JoinRequests } from '../joinRequests';
+import { measureConnection } from '../connectionStats';
+import { keepScreenOn } from '../screen';
 import { SHORTCUTS, keysFor, shortcutFor } from '../shortcuts';
-import { summarize, type Counters, type SentTrack, type StatEntry } from '../stats';
-import { watchMutedSpeech } from '../speech';
+import { MutedSpeechWatch } from '../speech';
 import { storage, type DeviceChoices, type DeviceKind } from '../storage';
-import { CHAT_TOPIC, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
+import { CHAT_TOPIC, MAX_ENCODED_CHAT, SendLimiter, cleanChatText, decodeChat, encodeChat, type ChatMessage } from '../chat';
 import { ChatPanel, PeoplePanel, SettingsPanel, type Panel } from './panels';
+import { control, setControl } from './controls';
 import { showMessage } from './message';
 import { Stage, displayName } from './tiles';
-
-const SOURCE_LABELS: Partial<Record<Track.Source, string>> = {
-  [Track.Source.Camera]: 'Camera',
-  [Track.Source.Microphone]: 'Microphone',
-  [Track.Source.ScreenShare]: 'Screen',
-  [Track.Source.ScreenShareAudio]: 'Screen audio',
-};
+import { Toast } from './toast';
 
 /** Everything the call needs from the lobby. */
 export interface CallInit {
@@ -72,34 +69,18 @@ export interface CallInit {
   grant: JoinGrant;
   /** The member key, or empty for guests. */
   key: string;
-  /** Devices already open from the preview, published as they are. */
-  audio: LocalAudioTrack | undefined;
-  video: LocalVideoTrack | undefined;
+  /** Devices open from the preview, or still opening, published as they are. */
+  audio: Promise<LocalAudioTrack | undefined>;
+  video: Promise<LocalVideoTrack | undefined>;
   choices: DeviceChoices;
   cameraOn: boolean;
   micOn: boolean;
+  /** Whether the person had to wait to get in, and may be looking elsewhere by now. */
+  waited: boolean;
 }
 
-type ControlState = {
-  icon: IconName;
-  label: string;
-  off?: boolean;
-  active?: boolean;
-  disabled?: boolean;
-  /** For buttons that open a panel: whether it is open. */
-  expanded?: boolean;
-  /** The keyboard shortcut, shown as a tooltip and told to screen readers. */
-  shortcut?: string;
-  /** A small count on the button, with what it means for screen readers. */
-  badge?: { text: string; label: string; attention?: boolean };
-};
-
-const TOAST_MS = 5000;
-/** How long a toast with a button stays, so there is time to use it. */
-const ACTION_TOAST_MS = 12000;
-/** Data-message topic on which the server tells hosts who is asking to join. */
+/** Data-message topic on which the server tells hosts that the join requests changed. */
 const KNOCKS_TOPIC = 'plaincall.knocks';
-
 // The library logs routine progress to the console, which is noise for users.
 setLogLevel(LogLevel.error);
 
@@ -113,17 +94,20 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   let shareMode = storage.getShareMode();
   let memberBusy = false;
   let leaving = false;
+  // Until the first connection succeeds there is no call to come back to.
+  let joined = false;
   let ended = false;
+  // Aborted when the call is over, taking this page's listeners with it.
+  const over = new AbortController();
   let frame = 0;
-  let toastTimer: number | undefined;
-  let wakeLock: WakeLockSentinel | undefined;
   const hands = new Hands();
-  let knocks: Knock[] = [];
-  let knockVersion = -1;
   let switching = false;
-  let mutedWatch: { track: LocalAudioTrack; stop: () => void } | undefined;
+  const mutedSpeech = new MutedSpeechWatch(() =>
+    toast('You are muted.', 'info', { label: 'Unmute', run: () => void toggleMicrophone() }),
+  );
   let rejoinProof = grant.rejoin;
   let rejoining = false;
+  let restoring = false; // rejoining, or bringing the devices back after it
   // What to bring back after rejoining: the microphone and camera as they were.
   let micWanted = init.micOn;
   let cameraWanted = init.cameraOn;
@@ -132,6 +116,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const inUse: Partial<Record<'microphone' | 'camera', string>> = {};
 
   const room = new Room({
+    // The library would hang up before the browser asks whether to leave. This
+    // page does it once it really goes away.
+    disconnectOnPageLeave: false,
     // Ask for the layer that matches the viewer's real screen, so text stays sharp.
     adaptiveStream: { pixelDensity: 'screen' },
     dynacast: true,
@@ -168,7 +155,8 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     { class: 'banner action', type: 'button', hidden: true, onclick: () => void room.startAudio() },
     'Sound is blocked by your browser. Click to turn it on.',
   );
-  const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite', hidden: true });
+  const toasts = new Toast();
+  const toast = toasts.show.bind(toasts);
 
   const lockBadge = h('span', { class: 'chip warn', hidden: true }, icon('lock', 13), 'Locked');
   const saverBadge = h('span', { class: 'chip', hidden: true });
@@ -198,7 +186,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const people = new PeoplePanel(
     isMember,
     {
-      answer: (knock, admit) => void answer(knock, admit),
+      answer: (knock, admit) => void requests.answer(knock, admit),
       remove: (participant) => void removeFromCall(participant),
       mute: (participant) => void muteInCall(participant),
       lowerHand: (participant) => void sendHand({ raised: false, identity: participant.identity }),
@@ -216,14 +204,36 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         storage.setPreferences({ ...storage.getPreferences(), mirror });
         schedule();
       },
+      sounds: (on) => storage.setPreferences({ ...storage.getPreferences(), sounds: on }),
       dataSaver: (level) => void setDataSaver(level),
+      shortcuts: showShortcuts,
     },
     mirror,
+    storage.getPreferences().sounds,
     dataSaver,
     () => openPanel(null),
   );
+  const requests = new JoinRequests(
+    init.room,
+    init.key,
+    {
+      changed: (arrived) => {
+        pointOut(arrived);
+        // Redraws wait while the tab is hidden, which is when its title matters.
+        showTitle(requests.pending.length);
+        schedule();
+      },
+      failed: (error) => toast(memberFailure(error), 'error'),
+    },
+    over.signal,
+  );
   const sendLimit = new SendLimiter();
   let unread = 0;
+  // Until a device from the lobby is published, or brought back after
+  // rejoining, its state is unknown here, and a toggle would turn it the wrong
+  // way. One may take long, waiting for permission, so each has its own.
+  const ready = { microphone: false, camera: false };
+  let measuring = new AbortController();
   let messageCount = 0;
   const chat = new ChatPanel(sendChat, () => openPanel(null));
   const panels: Record<'people' | 'settings' | 'chat', Panel> = { people: people.panel, settings: settings.panel, chat: chat.panel };
@@ -245,14 +255,12 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       h('div', { class: 'call-body' }, stage.el, chat.panel.el, people.panel.el, settings.panel.el),
       connectionBanner,
       audioBanner,
-      toastEl,
+      toasts.el,
       h('footer', { class: 'controls' }, micButton, cameraButton, shareButton, handButton, chatButton, peopleButton, settingsButton, leaveButton),
       audioSink,
       announcer,
     ),
   );
-  document.title = `${init.room} · ${brand().name}`;
-
   // ---- Rendering ----------------------------------------------------------
 
   /** Redraws on the next animation frame, however many events arrive before it. */
@@ -262,6 +270,21 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       frame = 0;
       render();
     });
+  }
+
+  /** Chimes for something worth coming back to this tab for, unless the person turned sounds off. */
+  function chime(): void {
+    if (storage.getPreferences().sounds) void playChime(room.getActiveDevice('audiooutput')).catch(() => undefined);
+  }
+
+  // Someone let in while looking at another tab finds it by its title.
+  let unseen = false;
+
+  /** The tab's title says what needs attention, for people looking at another one. */
+  function showTitle(asking: number): void {
+    const news = asking > 0 ? `(${asking}) Asking to join · ` : unseen ? 'You are in · ' : '';
+    const title = `${news}${init.room} · ${brand().name}`;
+    if (document.title !== title) document.title = title;
   }
 
   function isLocked(): boolean {
@@ -276,13 +299,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   function render(): void {
     if (pinned && pinned !== local.identity && !room.remoteParticipants.has(pinned)) pinned = undefined; // they left
     hands.keepOnly(new Set([local.identity, ...room.remoteParticipants.keys()]));
-    stage.update(room, { mirrorSelf: mirror, pinned, hands });
+    stage.update(room, { mirrorSelf: mirror, pinned, connected: joined && !rejoining, hands });
     const locked = isLocked();
     lockBadge.hidden = !locked;
     saverBadge.hidden = dataSaver === 'off';
     setText(saverBadge, dataSaver === 'audio' ? 'Audio only' : 'Data saver');
-    people.update(room, locked, memberBusy, knocks, hands);
-    watchWhileMuted();
+    const asking = requests.pending;
+    people.update(room, locked, memberBusy, asking, hands);
+    showTitle(asking.length);
+    // The empty stage offers the link already.
+    copyButton.hidden = stage.inviting;
+    const microphone = local.getTrackPublication(Track.Source.Microphone)?.track;
+    mutedSpeech.watch(microphone instanceof LocalAudioTrack && !local.isMicrophoneEnabled ? microphone : undefined);
     noticeDeviceChange('microphone', Track.Source.Microphone);
     noticeDeviceChange('camera', Track.Source.Camera);
 
@@ -290,16 +318,22 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     const cameraOn = local.isCameraEnabled;
     const sharing = local.isScreenShareEnabled;
     if (room.state === ConnectionState.Connected) {
-      micWanted = micOn;
-      cameraWanted = cameraOn;
-      wasSharing = sharing;
+      if (ready.microphone) micWanted = micOn;
+      if (ready.camera) cameraWanted = cameraOn;
+      if (!restoring) wasSharing = sharing;
     }
-    setControl(micButton, { icon: micOn ? 'mic' : 'micOff', label: micOn ? 'Mute' : 'Unmute', off: !micOn, shortcut: keysFor('microphone') });
+    setControl(micButton, {
+      icon: micOn ? 'mic' : 'micOff',
+      label: micOn ? 'Mute' : 'Unmute',
+      off: !micOn,
+      disabled: !ready.microphone,
+      shortcut: keysFor('microphone'),
+    });
     setControl(cameraButton, {
       icon: cameraOn ? 'video' : 'videoOff',
       label: cameraOn ? 'Stop video' : 'Start video',
       off: !cameraOn,
-      disabled: dataSaver === 'audio',
+      disabled: !ready.camera || dataSaver === 'audio',
       shortcut: keysFor('camera'),
     });
     setControl(shareButton, {
@@ -326,9 +360,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       expanded: people.panel.open,
       shortcut: keysFor('people'),
       badge:
-        knocks.length > 0
-          ? { text: String(knocks.length), label: `${knocks.length} asking to join`, attention: true }
-          : { text: String(everyone), label: `${everyone} in the call` },
+        asking.length > 0
+          ? { text: String(asking.length), label: `${asking.length} asking to join`, kind: 'attention' }
+          : { text: String(everyone), label: `${everyone} in the call`, kind: 'quiet' },
     });
     setControl(settingsButton, { icon: 'settings', label: 'Settings', active: settings.panel.open, expanded: settings.panel.open });
     setControl(leaveButton, { icon: 'phoneOff', label: 'Leave' });
@@ -343,9 +377,14 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       if (!open && panel.open && panel.el.contains(document.activeElement)) panelButtons[name].focus();
       panel.open = open;
     }
+    if (people.panel.open) dismissRequest(); // the list says it now
+    // Measured only while Settings is open.
+    measuring.abort();
     if (settings.panel.open) {
       void settings.refresh(room);
-      startStats();
+      settings.showConnection(undefined);
+      measuring = new AbortController();
+      void measureConnection(room, (summary) => settings.showConnection(summary), measuring.signal);
     }
     if (chat.panel.open) {
       unread = 0;
@@ -354,38 +393,15 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     render();
   }
 
-  function toast(text: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
-    toastEl.replaceChildren();
-    append(toastEl, [
-      h('span', null, text),
-      action
-        ? h(
-            'button',
-            {
-              class: 'btn compact primary',
-              type: 'button',
-              onclick: () => {
-                toastEl.hidden = true;
-                action.run();
-              },
-            },
-            action.label,
-          )
-        : null,
-    ]);
-    toastEl.className = `toast ${kind}`;
-    toastEl.hidden = false;
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => (toastEl.hidden = true), action ? ACTION_TOAST_MS : TOAST_MS);
-  }
-
   // ---- Everyone's actions -------------------------------------------------
 
-  async function attempt(action: () => Promise<unknown>, failure: (error: unknown) => string): Promise<void> {
+  /** Runs an action and says when it fails, unless `failure` has nothing to say. */
+  async function attempt(action: () => Promise<unknown>, failure: (error: unknown) => string | undefined): Promise<void> {
     try {
       await action();
     } catch (error) {
-      toast(failure(error), 'error');
+      const text = failure(error);
+      if (text) toast(text, 'error');
     } finally {
       schedule();
     }
@@ -414,7 +430,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         local.isScreenShareEnabled
           ? local.setScreenShareEnabled(false)
           : local.setScreenShareEnabled(true, shareCapture(shareMode), sharePublish(shareMode)),
-      (error) => (isScreenShareCancelled(error) ? '' : deviceErrorMessage(error, 'screen')),
+      (error) => (isScreenShareCancelled(error) ? undefined : deviceErrorMessage(error, 'screen')),
     );
 
   /** Switches the share between text and motion, live if one is going out. */
@@ -484,28 +500,6 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     if (before && before !== track.label && !switching) toast(`Your ${what} changed to ${track.label}.`);
   }
 
-  /** While the microphone is muted, listens for speech, to say that nobody hears it. */
-  function watchWhileMuted(): void {
-    const track = local.getTrackPublication(Track.Source.Microphone)?.track;
-    const muted = track instanceof LocalAudioTrack && !local.isMicrophoneEnabled ? track : undefined;
-    if (mutedWatch?.track === muted) return;
-    stopMutedWatch();
-    if (!muted) return;
-    try {
-      mutedWatch = {
-        track: muted,
-        stop: watchMutedSpeech(muted, () => toast('You are muted.', 'info', { label: 'Unmute', run: () => void toggleMicrophone() })),
-      };
-    } catch {
-      // No Web Audio here. The hint is a convenience; the call works without it.
-    }
-  }
-
-  function stopMutedWatch(): void {
-    mutedWatch?.stop();
-    mutedWatch = undefined;
-  }
-
   // ---- Raised hands -------------------------------------------------------
 
   async function toggleHand(): Promise<void> {
@@ -515,7 +509,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   /** Tells the room about a hand, this person's own or, for a host, someone else's. */
   async function sendHand(message: HandMessage, to?: string[]): Promise<void> {
     try {
-      await local.publishData(encodeHand(message), { reliable: true, topic: HAND_TOPIC, destinationIdentities: to });
+      await sendMessage(room, HAND_TOPIC, encodeHand(message), to);
     } catch {
       toast('Your hand could not be shown to the others.', 'error');
       return;
@@ -555,7 +549,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       return false;
     }
     try {
-      await local.publishData(encodeChat(text), { reliable: true, topic: CHAT_TOPIC });
+      await sendMessage(room, CHAT_TOPIC, encodeChat(text));
     } catch {
       toast('The message could not be sent.', 'error');
       return false;
@@ -576,7 +570,7 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     try {
       await action();
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'That did not work. Try again.', 'error');
+      toast(memberFailure(error), 'error');
     } finally {
       memberBusy = false;
       schedule();
@@ -613,33 +607,19 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   const toggleLock = (): Promise<void> => asMember(() => setRoomLocked(init.room, !isLocked(), init.key));
 
-  /** Takes a newer list of people asking to join, and points out newcomers. */
-  function showKnocks(list: KnockList): void {
-    if (list.version <= knockVersion) return;
-    knockVersion = list.version;
-    const known = new Set(knocks.map((k) => k.id));
-    const arrived = list.knocks.filter((k) => !known.has(k.id));
-    knocks = list.knocks;
-    const first = arrived[0];
-    if (first && !people.panel.open) {
-      const others = arrived.length - 1;
-      toast(others > 0 ? `${first.name} and ${others} more are asking to join.` : `${first.name} is asking to join.`, 'info', {
-        label: 'Review',
-        run: () => openPanel('people'),
-      });
-    }
-    schedule();
-  }
+  let dismissRequest = (): void => {};
 
-  async function answer(knock: Knock, admit: boolean): Promise<void> {
-    // Take the request off the list now; the server's next list confirms it.
-    knocks = knocks.filter((k) => k.id !== knock.id);
-    schedule();
-    try {
-      await answerKnock(init.room, knock.id, admit, init.key);
-    } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'That did not work. Try again.', 'error');
-    }
+  /** Tells a host who has just asked to join, unless the list is in view. */
+  function pointOut(arrived: Knock[]): void {
+    const waiting = requests.pending.length;
+    if (waiting === 0) dismissRequest();
+    const first = arrived[0];
+    if (first) chime();
+    if (!first || people.panel.open) return;
+    dismissRequest = toast(waiting > 1 ? `${first.name} and ${waiting - 1} more are asking to join.` : `${first.name} is asking to join.`, 'info', {
+      label: 'Review',
+      run: () => openPanel('people'),
+    });
   }
 
   async function endForEveryone(): Promise<void> {
@@ -671,10 +651,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   const stopTalking = (): void => {
     if (!talking) return;
     talking = false;
-    void local.setMicrophoneEnabled(false).finally(schedule);
+    void attempt(() => local.setMicrophoneEnabled(false), () => 'The microphone could not be muted. Use the Mute button.');
   };
   document.addEventListener('keydown', (event) => {
-    if (ended || document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape') {
       openPanel(null);
       return;
@@ -691,10 +671,10 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     event.preventDefault();
     switch (action) {
       case 'microphone':
-        void toggleMicrophone();
+        if (!micButton.disabled) void toggleMicrophone();
         break;
       case 'camera':
-        if (dataSaver !== 'audio') void toggleCamera();
+        if (!cameraButton.disabled) void toggleCamera();
         break;
       case 'hand':
         void toggleHand();
@@ -707,17 +687,29 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         showShortcuts();
         break;
       case 'talk':
-        if (!talking && !local.isMicrophoneEnabled && local.getTrackPublication(Track.Source.Microphone)) {
+        if (!talking && !micButton.disabled && !local.isMicrophoneEnabled && local.getTrackPublication(Track.Source.Microphone)) {
           talking = true;
           void attempt(() => local.setMicrophoneEnabled(true), (error) => deviceErrorMessage(error, 'microphone'));
         }
         break;
     }
-  });
+  }, { signal: over.signal });
   document.addEventListener('keyup', (event) => {
     if (event.key === ' ') stopTalking();
-  });
-  window.addEventListener('blur', stopTalking);
+  }, { signal: over.signal });
+  window.addEventListener('blur', stopTalking, { signal: over.signal });
+
+  document.addEventListener('visibilitychange', () => {
+    unseen = unseen && document.hidden;
+    schedule();
+  }, { signal: over.signal });
+  // Closing the tab by accident ends more than one's own part for a host and
+  // for whoever is sharing, so the browser asks them first.
+  window.addEventListener('beforeunload', (event) => {
+    const missed = isMember || local.isScreenShareEnabled;
+    if (joined && !leaving && missed && room.remoteParticipants.size > 0) event.preventDefault();
+  }, { signal: over.signal });
+  window.addEventListener('pagehide', () => void room.disconnect(), { signal: over.signal });
 
   function showShortcuts(): void {
     infoDialog(
@@ -734,9 +726,12 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
   room
     .on(RoomEvent.ParticipantConnected, (participant: Participant) => {
       announce(`${displayName(participant)} joined`);
-      // Newcomers learn about hands already up from their owners.
-      if (hands.has(local.identity)) void sendHand({ raised: true }, [participant.identity]);
       schedule();
+    })
+    // Newcomers learn about hands already up from their owners, once they can
+    // receive messages: earlier ones are lost.
+    .on(RoomEvent.ParticipantActive, (participant: Participant) => {
+      if (hands.has(local.identity)) void sendHand({ raised: true }, [participant.identity]);
     })
     .on(RoomEvent.ParticipantDisconnected, (participant: Participant) => {
       announce(`${displayName(participant)} left`);
@@ -758,26 +753,11 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
       track.detach().forEach((element) => element.remove());
       schedule();
     })
-    .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-      // Join requests come from the server itself, which no participant can pose as.
-      if (topic === KNOCKS_TOPIC && !participant && isMember) {
-        const list = parseKnocks(payload);
-        if (list) showKnocks(list);
-        return;
-      }
-      // Only messages from a person in the room count. LiveKit sets who sent it.
-      if (!participant) return;
-      if (topic === HAND_TOPIC) {
-        const hand = decodeHand(payload);
-        if (hand) receiveHand(hand, participant);
-        return;
-      }
-      if (topic !== CHAT_TOPIC) return;
-      const text = decodeChat(payload);
-      if (text === null) return;
-      chat.add(message(participant, text, false));
-      if (!chat.panel.open) unread++;
-      schedule();
+    .on(RoomEvent.DataReceived, (_payload, participant, _kind, topic) => {
+      // Messages from the server have no sender. Someone who has only just
+      // joined can pass for it, so this is only a hint: the list itself is
+      // read from the server.
+      if (topic === KNOCKS_TOPIC && !participant && isMember) void requests.refresh();
     })
     .on(RoomEvent.TrackMuted, redraw)
     .on(RoomEvent.TrackUnmuted, redraw)
@@ -803,9 +783,27 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     })
     .on(RoomEvent.Disconnected, (reason) => {
       if (rejoining) return;
+      if (!joined) {
+        // When connecting fails, connect() says why right after this. When the
+        // server ends it, as for someone removed, connect() may never settle.
+        window.setTimeout(() => finish(describeEnd(reason)));
+        return;
+      }
       if (!leaving && shouldRejoin(reason)) void rejoin(reason);
       else finish(describeEnd(reason));
     });
+
+  onMessage(room, HAND_TOPIC, MAX_ENCODED_HAND, (text, from) => {
+    const hand = decodeHand(text);
+    if (hand) receiveHand(hand, from);
+  });
+  onMessage(room, CHAT_TOPIC, MAX_ENCODED_CHAT, (encoded, from) => {
+    const text = decodeChat(encoded);
+    if (text === null) return;
+    chat.add(message(from, text, false));
+    if (!chat.panel.open) unread++;
+    schedule();
+  });
 
   function announce(text: string): void {
     // A new node each time, so a repeated message is read again.
@@ -818,60 +816,28 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     connectionBanner.hidden = false;
   }
 
-  function finish(ending: Explanation): void {
+  function finish(ending: Explanation, action = 'Rejoin'): void {
     if (ended) return;
     ended = true;
     rejoining = false;
-    stopMutedWatch();
-    window.clearTimeout(statsTimer);
+    over.abort();
+    closeDialogs();
+    if (!joined) {
+      // The lobby's devices were never handed to the call, which would stop them.
+      for (const opening of [init.audio, init.video]) void opening.then((track) => track?.stop()).catch(() => undefined);
+    }
+    mutedSpeech.stop();
+    measuring.abort();
     cancelAnimationFrame(frame);
-    window.clearTimeout(toastTimer);
-    window.removeEventListener('online', wakeRejoin);
     stage.destroy();
-    releaseWakeLock();
     document.title = brand().name;
-    showMessage(root, { ...ending, action: { label: 'Rejoin', onClick: () => window.location.reload() }, home: true });
-  }
-
-  // ---- Connection details -------------------------------------------------
-
-  // Measured every two seconds, and only while Settings is open.
-  let statsTimer = 0;
-  const statsCounters: Counters = new Map();
-
-  function startStats(): void {
-    window.clearTimeout(statsTimer);
-    statsCounters.clear();
-    settings.showConnection(undefined);
-    void measure();
-  }
-
-  async function measure(): Promise<void> {
-    if (ended || !settings.panel.open) return;
-    const entries = async (track: Track | undefined): Promise<StatEntry[]> => {
-      const report = await track?.getRTCStatsReport().catch(() => undefined);
-      return report ? ([...report.values()] as StatEntry[]) : [];
-    };
-    const sent: SentTrack[] = await Promise.all(
-      [...local.trackPublications.values()]
-        .filter((publication) => publication.track && !publication.isMuted)
-        .map(async (publication) => ({ label: SOURCE_LABELS[publication.source] ?? 'Media', entries: await entries(publication.track) })),
-    );
-    const received = await Promise.all(
-      [...room.remoteParticipants.values()].flatMap((participant) =>
-        [...participant.trackPublications.values()].filter((p) => p.isSubscribed).map((p) => entries(p.track)),
-      ),
-    );
-    if (ended || !settings.panel.open) return;
-    settings.showConnection(summarize(sent, received, statsCounters));
-    statsTimer = window.setTimeout(() => void measure(), 2000);
+    showMessage(root, { ...ending, action: { label: action, onClick: () => window.location.reload() }, home: true });
   }
 
   // ---- Rejoining ----------------------------------------------------------
 
   /** How long to keep trying after the connection broke for good. */
   const REJOIN_GIVE_UP_MS = 5 * 60_000;
-  let wakeRejoin = (): void => {};
 
   /**
    * Joins again as the same participant after LiveKit gave up on resuming
@@ -880,8 +846,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
    * server refuses: then the call is over for this person.
    */
   async function rejoin(reason?: DisconnectReason): Promise<void> {
-    rejoining = true;
-    stopMutedWatch();
+    rejoining = restoring = true;
+    ready.microphone = ready.camera = false;
+    mutedSpeech.stop();
     showConnection('Connection lost. Reconnecting…', true);
     const started = Date.now();
     for (let attempt = 1; rejoining; attempt++) {
@@ -892,8 +859,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         await room.connect(next.url, next.token);
         if (!rejoining) return;
         rejoining = false;
+        connectionBanner.hidden = true;
         await restoreMedia();
-        if (isMember) void listKnocks(init.room, init.key).then(showKnocks).catch(() => undefined);
+        if (isMember) void requests.refresh();
         if (hands.has(local.identity)) void sendHand({ raised: true });
         schedule();
         return;
@@ -919,20 +887,18 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     return new Promise((resolve) => {
       const done = (): void => {
         window.clearTimeout(timer);
-        window.removeEventListener('online', wakeRejoin);
+        window.removeEventListener('online', done);
         resolve();
       };
       const timer = window.setTimeout(done, ms);
-      wakeRejoin = done;
-      window.addEventListener('online', wakeRejoin);
+      window.addEventListener('online', done, { signal: over.signal });
     });
   }
 
   /** The ending to show when an attempt to rejoin was refused, or nothing to try again. */
   function rejoinFailure(error: unknown): Explanation | undefined {
     if (error instanceof ApiError) {
-      // Unreachable, busy or failing: the network or the server is away.
-      if (error.status === 0 || error.status === 429 || error.status >= 500) return undefined;
+      if (isPassing(error)) return undefined;
       if (error.code === 'waiting_for_host' || error.code === 'knocking') {
         return { title: 'Connection lost', message: 'While you were away the room changed. Rejoin to ask to come back in.' };
       }
@@ -950,6 +916,9 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
         .setCameraEnabled(true, cameraOptions(choices.videoinput))
         .catch((error: unknown) => toast(deviceErrorMessage(error, 'camera'), 'error'));
     }
+    if (rejoining) return; // the connection broke again meanwhile
+    restoring = false;
+    ready.microphone = ready.camera = true;
     if (wasSharing) toast('You are back in the call. Share your screen again to keep presenting.');
   }
 
@@ -957,33 +926,26 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
 
   try {
     await room.connect(grant.url, grant.token);
+    if (ended) return;
+    joined = true;
     storage.addRecentRoom(init.room);
-  } catch (error) {
-    init.audio?.stop();
-    init.video?.stop();
-    if (leaving) {
-      finish(describeEnd(DisconnectReason.CLIENT_INITIATED));
-      return;
+    if (init.waited) {
+      chime();
+      unseen = document.hidden;
+      showTitle(0);
     }
-    ended = true;
-    stage.destroy();
-    showMessage(root, {
-      ...describeConnectError(error),
-      action: { label: 'Try again', onClick: () => window.location.reload() },
-      home: true,
-    });
+  } catch (error) {
+    if (leaving) finish(describeEnd(DisconnectReason.CLIENT_INITIATED));
+    else finish(describeConnectError(error), 'Try again');
     return;
   }
-  if (isMember) {
-    void listKnocks(init.room, init.key)
-      .then(showKnocks)
-      .catch(() => undefined);
-  }
+  if (isMember) void requests.refresh();
 
-  // The lock is dropped whenever the page is hidden, so ask for it again.
-  document.addEventListener('visibilitychange', keepAwake);
-  void keepAwake();
-  await publishPreviewTracks();
+  keepScreenOn(over.signal);
+  const publishing = Promise.all([
+    publishPreview(init.audio, Track.Source.Microphone, 'microphone'),
+    publishPreview(init.video, Track.Source.Camera, 'camera'),
+  ]);
   if (choices.audiooutput && supportsAudioOutputSelection()) {
     await room.switchActiveDevice('audiooutput', choices.audiooutput).catch(() => false);
   }
@@ -991,81 +953,31 @@ export async function startCall(root: HTMLElement, init: CallInit): Promise<void
     audioBanner.hidden = false;
   });
   render();
+  await publishing;
+  if (ended) return;
   void settings.refresh(room); // so the device pickers are ready when opened
 
-  /** Publishes the microphone and camera that were open in the lobby. */
-  async function publishPreviewTracks(): Promise<void> {
-    if (init.audio) {
-      await local
-        .publishTrack(init.audio, { source: Track.Source.Microphone })
-        .catch((error) => toast(deviceErrorMessage(error, 'microphone'), 'error'));
-    }
-    if (init.video && dataSaver === 'audio') {
-      init.video.stop();
-    } else if (init.video) {
-      await local
-        .publishTrack(init.video, { source: Track.Source.Camera })
-        .catch((error) => toast(deviceErrorMessage(error, 'camera'), 'error'));
-    }
-  }
-
-  // ---- Keeping the screen on ----------------------------------------------
-
-  async function keepAwake(): Promise<void> {
-    if (ended || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  /** Publishes a device from the lobby, which may still be waiting for permission. */
+  async function publishPreview(
+    opening: Promise<LocalAudioTrack | LocalVideoTrack | undefined>,
+    source: Track.Source,
+    what: 'microphone' | 'camera',
+  ): Promise<void> {
     try {
-      wakeLock = await navigator.wakeLock.request('screen');
-    } catch {
-      // Not permitted, for example on low battery. The call works without it.
+      const track = await opening;
+      // Rejoining brings the devices back itself.
+      const unwanted = ended || restoring || local.getTrackPublication(source) || (what === 'camera' && dataSaver === 'audio');
+      if (unwanted) track?.stop();
+      else if (track) await local.publishTrack(track, { source });
+    } catch (error) {
+      if (!ended) toast(deviceErrorMessage(error, what), 'error');
     }
-  }
-
-  function releaseWakeLock(): void {
-    document.removeEventListener('visibilitychange', keepAwake);
-    void wakeLock?.release().catch(() => undefined);
+    if (!restoring) ready[what] = true;
+    schedule();
   }
 }
 
-function control(kind: 'default' | 'leave' = 'default'): HTMLButtonElement {
-  return h('button', { class: `control ${kind === 'leave' ? 'leave' : ''}`.trim(), type: 'button' });
-}
-
-const shownControls = new WeakMap<HTMLButtonElement, string>();
-
-/** Shows a control's state, touching the button only when the state changed. */
-function setControl(button: HTMLButtonElement, state: ControlState): void {
-  const key = JSON.stringify(state);
-  if (shownControls.get(button) === key) return;
-  shownControls.set(button, key);
-  const { badge } = state;
-  button.replaceChildren();
-  // The name comes from the content: the visible label, then what the
-  // badge means, so speech matches what sighted people read.
-  append(button, [
-    icon(state.icon, 22),
-    h('span', { class: 'control-label' }, state.label),
-    badge ? h('span', { class: 'visually-hidden' }, `, ${badge.label}`) : null,
-    badge ? h('span', { class: badge.attention ? 'count attention' : 'count', 'aria-hidden': 'true' }, badge.text) : null,
-  ]);
-  button.classList.toggle('off', state.off === true);
-  button.classList.toggle('active', state.active === true);
-  button.disabled = state.disabled === true;
-  button.title = state.shortcut ? `${state.label} (${state.shortcut})` : state.label;
-  if (state.shortcut) button.setAttribute('aria-keyshortcuts', state.shortcut);
-  if (state.expanded === undefined) button.removeAttribute('aria-expanded');
-  else button.setAttribute('aria-expanded', String(state.expanded));
-}
-
-/** Reads the server's list of people asking to join. */
-function parseKnocks(payload: Uint8Array): KnockList | null {
-  try {
-    const parsed = JSON.parse(new TextDecoder().decode(payload)) as Partial<KnockList>;
-    if (typeof parsed.version !== 'number' || !Array.isArray(parsed.knocks)) return null;
-    const knocks = parsed.knocks.filter(
-      (k): k is Knock => typeof k === 'object' && k !== null && typeof k.id === 'string' && typeof k.name === 'string',
-    );
-    return { version: parsed.version, knocks };
-  } catch {
-    return null;
-  }
+/** What to tell a host whose action failed. */
+function memberFailure(error: unknown): string {
+  return error instanceof ApiError ? error.message : 'That did not work. Try again.';
 }

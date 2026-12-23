@@ -61,6 +61,11 @@ export function infoDialog(title: string, body: Node): void {
   close.focus();
 }
 
+/** Closes any open dialog, declining what it asks, when the page moves on without an answer. */
+export function closeDialogs(): void {
+  document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((dialog) => dialog.close(''));
+}
+
 /**
  * Asks the person to confirm an action in a modal dialog. Resolves true only
  * when they choose the confirm button.
@@ -68,22 +73,18 @@ export function infoDialog(title: string, body: Node): void {
 export function confirmDialog(options: { title: string; message: string; confirmLabel: string }): Promise<boolean> {
   return new Promise((resolve) => {
     const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'dialog-title' });
-    const finish = (result: boolean): void => {
-      dialog.close();
-      dialog.remove();
-      resolve(result);
-    };
-    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => finish(false) }, 'Cancel');
-    const confirm = h('button', { class: 'btn danger', type: 'button', onclick: () => finish(true) }, options.confirmLabel);
+    const close = (result: boolean): void => dialog.close(result ? 'confirmed' : '');
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => close(false) }, 'Cancel');
+    const confirm = h('button', { class: 'btn danger', type: 'button', onclick: () => close(true) }, options.confirmLabel);
     append(dialog, [
       h('h2', { id: 'dialog-title' }, options.title),
       h('p', null, options.message),
       h('div', { class: 'dialog-actions' }, cancel, confirm),
     ]);
-    // Escape closes a modal dialog natively; treat that as declining.
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      finish(false);
+    // However it closes, by a button, Escape or the call ending, it is answered.
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'confirmed');
     });
     document.body.append(dialog);
     dialog.showModal();

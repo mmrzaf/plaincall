@@ -1,7 +1,8 @@
 import { Participant, Room } from 'livekit-client';
 import { append, field, h, setText } from '../dom';
 import { icon } from '../icons';
-import { MAX_CHAT_LENGTH, MAX_KEPT, type ChatMessage } from '../chat';
+import { MAX_CHAT_LENGTH, MAX_KEPT, continues, type ChatMessage } from '../chat';
+import { splitLinks } from '../links';
 import type { Knock } from '../api';
 import { displayName, initials } from './tiles';
 import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
@@ -60,6 +61,7 @@ export class PeoplePanel {
     this.knockList,
   );
   private shownKnocks = '';
+  private shownLock: boolean | undefined;
   private readonly rows = new Map<string, PersonRow>();
   private readonly muteAllButton = h('button', { class: 'btn wide', type: 'button' }, icon('micOff', 18), 'Mute all guests');
   private readonly lockButton = h('button', { class: 'btn wide', type: 'button' });
@@ -92,7 +94,10 @@ export class PeoplePanel {
   update(room: Room, locked: boolean, busy: boolean, knocks: Knock[], hands: Hands): void {
     this.showKnocks(knocks);
     if (this.isMember) {
-      this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
+      if (this.shownLock !== locked) {
+        this.shownLock = locked;
+        this.lockButton.replaceChildren(icon(locked ? 'lockOpen' : 'lock', 18), locked ? 'Unlock room' : 'Lock room');
+      }
       this.muteAllButton.disabled = busy;
       this.lockButton.disabled = busy;
       this.endButton.disabled = busy;
@@ -174,7 +179,7 @@ class PersonRow {
   ) {
     const canModerate = moderate && !local;
     this.muteButton = canModerate
-      ? h('button', { class: 'icon-btn', type: 'button', title: 'Mute microphone', onclick: () => actions.mute(participant) }, icon('micOff', 18))
+      ? h('button', { class: 'icon-btn', type: 'button', title: 'Mute microphone', onclick: () => actions.mute(participant) }, icon('mic', 18))
       : null;
     this.lowerButton = canModerate
       ? h(
@@ -230,7 +235,9 @@ class PersonRow {
 export interface SettingsActions {
   device(kind: 'audioinput' | 'audiooutput' | 'videoinput', deviceId: string): void;
   mirror(on: boolean): void;
+  sounds(on: boolean): void;
   dataSaver(level: DataSaver): void;
+  shortcuts(): void;
 }
 
 /** Device pickers and the few call-wide preferences. */
@@ -238,6 +245,7 @@ export class SettingsPanel {
   readonly panel: Panel;
   private readonly selectors: DeviceSelectors;
   private readonly mirror = h('input', { type: 'checkbox' });
+  private readonly sounds = h('input', { type: 'checkbox' });
   private readonly saver = h(
     'select',
     { class: 'input', 'aria-label': 'Data saver' },
@@ -246,7 +254,7 @@ export class SettingsPanel {
   private readonly saverHint = h('p', { class: 'muted small field-hint' });
   private readonly connection = h('dl', { class: 'stats' });
 
-  constructor(actions: SettingsActions, mirror: boolean, saver: DataSaver, onClose: () => void) {
+  constructor(actions: SettingsActions, mirror: boolean, sounds: boolean, saver: DataSaver, onClose: () => void) {
     this.panel = new Panel('Settings', onClose);
     this.selectors = {
       audioinput: h('select', { class: 'input', 'aria-label': 'Microphone' }),
@@ -258,6 +266,8 @@ export class SettingsPanel {
     }
     this.mirror.checked = mirror;
     this.mirror.addEventListener('change', () => actions.mirror(this.mirror.checked));
+    this.sounds.checked = sounds;
+    this.sounds.addEventListener('change', () => actions.sounds(this.sounds.checked));
     this.saver.value = saver;
     this.showSaverHint();
     this.saver.addEventListener('change', () => {
@@ -271,9 +281,11 @@ export class SettingsPanel {
       field('Camera', this.selectors.videoinput),
       supportsAudioOutputSelection() ? field('Speaker', this.selectors.audiooutput) : null,
       check(this.mirror, 'Mirror my camera', 'Only changes how you see yourself.'),
+      check(this.sounds, 'Sounds', 'A chime when someone asks to join, and when you are let in.'),
       field('Data saver', this.saver),
       this.saverHint,
       h('section', { class: 'stats-section', 'aria-label': 'Connection' }, h('h3', null, 'Connection'), this.connection),
+      h('button', { class: 'btn compact shortcuts-button', type: 'button', onclick: () => actions.shortcuts() }, 'Keyboard shortcuts'),
     ]);
     this.showConnection(undefined);
   }
@@ -316,7 +328,6 @@ function check(input: HTMLInputElement, label: string, hint: string): HTMLElemen
   return h('label', { class: 'check' }, input, text);
 }
 
-
 /** The room's chat. Messages last only as long as the call. */
 export class ChatPanel {
   readonly panel: Panel;
@@ -329,7 +340,7 @@ export class ChatPanel {
     placeholder: 'Message everyone',
     'aria-label': 'Message',
   });
-  private lastFrom = '';
+  private last: ChatMessage | undefined;
 
   constructor(
     private readonly send: (text: string) => Promise<boolean>,
@@ -367,15 +378,19 @@ export class ChatPanel {
     const nearEnd = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
     this.empty.hidden = true;
 
-    const sameSender = this.lastFrom === message.from;
-    this.lastFrom = message.from;
-    const time = message.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const follow = continues(this.last, message);
+    this.last = message;
+    const time = message.at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     this.list.append(
       h(
         'li',
-        { class: `chat-message${message.mine ? ' mine' : ''}${sameSender ? ' follow' : ''}` },
-        sameSender ? null : h('div', { class: 'chat-meta' }, h('span', { class: 'chat-name' }, message.mine ? 'You' : message.name), h('time', null, time)),
-        h('p', { class: 'chat-text' }, message.text),
+        { class: `chat-message${message.mine ? ' mine' : ''}${follow ? ' follow' : ''}` },
+        h('div', { class: 'chat-meta' }, h('span', { class: 'chat-name' }, message.mine ? 'You' : message.name), h('time', null, time)),
+        h(
+          'p',
+          { class: 'chat-text' },
+          ...splitLinks(message.text).map(({ text, href }) => (href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text) : text)),
+        ),
       ),
     );
     while (this.list.children.length > MAX_KEPT) this.list.firstElementChild?.remove();

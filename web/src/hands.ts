@@ -1,4 +1,4 @@
-/** Data-message topic for raised hands. */
+/** Message topic for raised hands. */
 export const HAND_TOPIC = 'plaincall.hand';
 
 /**
@@ -10,13 +10,16 @@ export interface HandMessage {
   identity?: string;
 }
 
-export function encodeHand(message: HandMessage): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(JSON.stringify(message));
+/** Longer than any hand message, whose identities are at most 128 characters. */
+export const MAX_ENCODED_HAND = 256;
+
+export function encodeHand(message: HandMessage): string {
+  return JSON.stringify(message);
 }
 
-export function decodeHand(payload: Uint8Array): HandMessage | null {
+export function decodeHand(message: string): HandMessage | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(payload)) as Partial<HandMessage>;
+    const parsed = JSON.parse(message) as Partial<HandMessage>;
     if (typeof parsed.raised !== 'boolean') return null;
     if (parsed.identity !== undefined && typeof parsed.identity !== 'string') return null;
     return parsed.identity === undefined ? { raised: parsed.raised } : { raised: parsed.raised, identity: parsed.identity };

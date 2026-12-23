@@ -23,8 +23,6 @@ env:
   NODE_IMAGE: node:22-alpine
   GO_IMAGE: golang:1.27-alpine
   RUNTIME_IMAGE: gcr.io/distroless/static-debian12:nonroot
-  NPM_REGISTRY: https://mirror.abrha.net/repository/npm/
-  GOPROXY: https://mirror.abrha.net/repository/go/,direct
 
 targets:
   production:

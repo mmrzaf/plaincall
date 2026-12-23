@@ -18,9 +18,22 @@ func newHub() (*Hub, *clock) {
 	return h, c
 }
 
+// run is the LiveKit room most tests are about.
+const run = "RM_1"
+
+func open(present ...string) Live   { return Live{SID: run, Present: present} }
+func locked(present ...string) Live { return Live{SID: run, Locked: true, Present: present} }
+
+// wait waits for an answer for at most d.
+func wait(h *Hub, k *Knock, d time.Duration) Outcome {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return h.Wait(ctx, "standup", k)
+}
+
 func allowed(t *testing.T, h *Hub, room, identity string) bool {
 	t.Helper()
-	ok, known := h.Allowed(room, identity)
+	ok, known := h.Allowed(room, run, identity)
 	if !known {
 		t.Fatalf("hub does not know %s", room)
 	}
@@ -29,10 +42,10 @@ func allowed(t *testing.T, h *Hub, room, identity string) bool {
 
 func TestUnknownRoomMustBeLoaded(t *testing.T) {
 	h, _ := newHub()
-	if _, known := h.Allowed("standup", "p_a"); known {
+	if _, known := h.Allowed("standup", run, "p_a"); known {
 		t.Fatal("a room never loaded must not be judged")
 	}
-	h.Load("standup", false, nil)
+	h.Load("standup", open())
 	if !allowed(t, h, "standup", "p_a") {
 		t.Error("an unlocked room admits guests")
 	}
@@ -40,7 +53,7 @@ func TestUnknownRoomMustBeLoaded(t *testing.T) {
 
 func TestLockAdmitsOnlyThoseInside(t *testing.T) {
 	h, _ := newHub()
-	h.SetLocked("standup", true, []string{"p_in"})
+	h.SetLocked("standup", locked("p_in"))
 	if !allowed(t, h, "standup", "p_in") {
 		t.Error("someone inside when the room was locked was refused")
 	}
@@ -51,7 +64,7 @@ func TestLockAdmitsOnlyThoseInside(t *testing.T) {
 	if !allowed(t, h, "standup", "p_late") {
 		t.Error("an admitted guest was refused")
 	}
-	h.SetLocked("standup", false, nil)
+	h.SetLocked("standup", open())
 	if !allowed(t, h, "standup", "p_other") {
 		t.Error("an unlocked room refused a guest")
 	}
@@ -59,8 +72,8 @@ func TestLockAdmitsOnlyThoseInside(t *testing.T) {
 
 func TestLoadDoesNotOverwriteNewerState(t *testing.T) {
 	h, _ := newHub()
-	h.SetLocked("standup", true, []string{"p_in"})
-	h.Load("standup", false, nil) // a stale read from LiveKit
+	h.SetLocked("standup", locked("p_in"))
+	h.Load("standup", open()) // a stale read from LiveKit
 	if allowed(t, h, "standup", "p_late") {
 		t.Error("a stale load unlocked the room")
 	}
@@ -68,17 +81,17 @@ func TestLoadDoesNotOverwriteNewerState(t *testing.T) {
 
 func TestRemovalLastsTheBanWindow(t *testing.T) {
 	h, c := newHub()
-	h.Load("standup", false, nil)
+	h.Load("standup", open())
 	h.Remove("standup", "p_a")
 	if allowed(t, h, "standup", "p_a") {
 		t.Fatal("a removed identity was allowed back")
 	}
-	h.Forget("standup") // the room closing does not lift the removal
-	if ok, known := h.Allowed("standup", "p_a"); ok || !known {
+	h.Forget("standup", run) // the room closing does not lift the removal
+	if ok, known := h.Allowed("standup", run, "p_a"); ok || !known {
 		t.Errorf("after the room closed: allowed=%v known=%v", ok, known)
 	}
 	c.advance(BanWindow + time.Second)
-	h.Load("standup", false, nil)
+	h.Load("standup", open())
 	if !allowed(t, h, "standup", "p_a") {
 		t.Error("the removal outlived its window")
 	}
@@ -86,7 +99,7 @@ func TestRemovalLastsTheBanWindow(t *testing.T) {
 
 func TestRemovalAlsoRevokesAdmission(t *testing.T) {
 	h, _ := newHub()
-	h.SetLocked("standup", true, []string{"p_a"})
+	h.SetLocked("standup", locked("p_a"))
 	h.Remove("standup", "p_a")
 	if allowed(t, h, "standup", "p_a") {
 		t.Error("a removed guest kept their place in a locked room")
@@ -95,7 +108,8 @@ func TestRemovalAlsoRevokesAdmission(t *testing.T) {
 
 func TestHostArrivalWakesWaiters(t *testing.T) {
 	h, _ := newHub()
-	arrival := h.HostArrival("standup")
+	arrival, stop := h.WatchHost("standup")
+	defer stop()
 	select {
 	case <-arrival:
 		t.Fatal("woke before a host arrived")
@@ -107,8 +121,10 @@ func TestHostArrivalWakesWaiters(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("waiter not woken")
 	}
+	next, stopNext := h.WatchHost("standup")
+	defer stopNext()
 	select {
-	case <-h.HostArrival("standup"):
+	case <-next:
 		t.Fatal("the next wait should not be finished already")
 	default:
 	}
@@ -127,7 +143,7 @@ func TestKnockAdmitted(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		h.Decide("standup", k.ID, true)
 	}()
-	if got := h.Wait(context.Background(), "standup", k, time.Second); got != Admitted {
+	if got := wait(h, k, time.Second); got != Admitted {
 		t.Fatalf("outcome = %v", got)
 	}
 	if got := h.Pending("standup"); len(got.Knocks) != 0 {
@@ -138,7 +154,7 @@ func TestKnockAdmitted(t *testing.T) {
 func TestAnswerWaitsForTheNextPoll(t *testing.T) {
 	h, _ := newHub()
 	k, _ := h.Knock("standup", "Ada")
-	if got := h.Wait(context.Background(), "standup", k, time.Millisecond); got != Pending {
+	if got := wait(h, k, time.Millisecond); got != Pending {
 		t.Fatalf("outcome = %v", got)
 	}
 	// The host answers between two of the guest's polls.
@@ -149,7 +165,7 @@ func TestAnswerWaitsForTheNextPoll(t *testing.T) {
 	if !ok {
 		t.Fatal("the answer was lost between polls")
 	}
-	if got := h.Wait(context.Background(), "standup", again, time.Second); got != Denied {
+	if got := wait(h, again, time.Second); got != Denied {
 		t.Fatalf("outcome = %v", got)
 	}
 	if _, ok := h.Resume("standup", k.ID); ok {
@@ -160,7 +176,7 @@ func TestAnswerWaitsForTheNextPoll(t *testing.T) {
 func TestUnpolledKnockExpires(t *testing.T) {
 	h, c := newHub()
 	k, _ := h.Knock("standup", "Ada")
-	h.Wait(context.Background(), "standup", k, time.Millisecond)
+	wait(h, k, time.Millisecond)
 	c.advance(knockLinger / 2)
 	if _, ok := h.Resume("standup", k.ID); !ok {
 		t.Fatal("a guest polling in time lost their place")
@@ -181,7 +197,7 @@ func TestWaitingKnockDoesNotExpire(t *testing.T) {
 	h, c := newHub()
 	k, _ := h.Knock("standup", "Ada")
 	done := make(chan Outcome)
-	go func() { done <- h.Wait(context.Background(), "standup", k, time.Second) }()
+	go func() { done <- wait(h, k, time.Second) }()
 	time.Sleep(10 * time.Millisecond)
 	c.advance(time.Hour)
 	if len(h.Pending("standup").Knocks) != 1 {
@@ -193,14 +209,14 @@ func TestWaitingKnockDoesNotExpire(t *testing.T) {
 func TestForgetAndAdmitAll(t *testing.T) {
 	h, _ := newHub()
 	a, _ := h.Knock("standup", "Ada")
-	h.Forget("standup")
-	if got := h.Wait(context.Background(), "standup", a, time.Second); got != Gone {
+	h.Forget("standup", run)
+	if got := wait(h, a, time.Second); got != Gone {
 		t.Errorf("outcome after the room closed = %v", got)
 	}
 
 	b, _ := h.Knock("standup", "Bo")
 	h.AdmitAll("standup")
-	if got := h.Wait(context.Background(), "standup", b, time.Second); got != Admitted {
+	if got := wait(h, b, time.Second); got != Admitted {
 		t.Errorf("outcome after unlocking = %v", got)
 	}
 }
@@ -233,9 +249,9 @@ func TestSweepDropsIdleRooms(t *testing.T) {
 
 func TestLockingAgainKeepsAdmissions(t *testing.T) {
 	h, _ := newHub()
-	h.SetLocked("standup", true, []string{"p_in"})
+	h.SetLocked("standup", locked("p_in"))
 	h.Admit("standup", "p_let_in")
-	h.SetLocked("standup", true, []string{"p_in"})
+	h.SetLocked("standup", locked("p_in"))
 	if !allowed(t, h, "standup", "p_let_in") {
 		t.Error("locking a locked room again revoked an admission")
 	}
@@ -246,7 +262,7 @@ func TestReturning(t *testing.T) {
 	if admitted, removed := h.Returning("standup", "p_ada"); admitted || removed {
 		t.Error("an unknown room knows the guest")
 	}
-	h.Load("standup", true, []string{"p_host"})
+	h.Load("standup", locked("p_host"))
 	h.Admit("standup", "p_ada")
 	if admitted, removed := h.Returning("standup", "p_ada"); !admitted || removed {
 		t.Errorf("admitted guest: admitted=%v removed=%v", admitted, removed)
@@ -261,5 +277,120 @@ func TestReturning(t *testing.T) {
 	c.advance(BanWindow + time.Second)
 	if admitted, removed := h.Returning("standup", "p_ada"); admitted || removed {
 		t.Errorf("after the ban: admitted=%v removed=%v", admitted, removed)
+	}
+}
+
+func TestRoomsLiveKitDoesNotHaveAreNotRemembered(t *testing.T) {
+	h, _ := newHub()
+	for _, name := range []string{"one", "two", "three"} {
+		_, stop := h.WatchHost(name)
+		if h.Load(name, Live{}) {
+			t.Errorf("%s: a room that does not exist is locked", name)
+		}
+		stop()
+	}
+	h.Sweep()
+	if len(h.rooms) != 0 {
+		t.Errorf("%d rooms nobody opened are remembered", len(h.rooms))
+	}
+}
+
+func TestSweepKeepsRoomsSomeoneWaitsFor(t *testing.T) {
+	h, _ := newHub()
+	arrival, stop := h.WatchHost("standup")
+	h.Sweep()
+	h.HostArrived("standup")
+	select {
+	case <-arrival:
+	default:
+		t.Error("the sweep lost a waiting guest")
+	}
+	stop()
+	h.Sweep()
+	if len(h.rooms) != 0 {
+		t.Error("the room is kept after the last guest stopped waiting")
+	}
+}
+
+func TestReopenedRoomStartsFresh(t *testing.T) {
+	// LiveKit restarted, so it never said that the locked room closed.
+	h, _ := newHub()
+	h.SetLocked("standup", locked("p_old"))
+	again := Live{SID: "RM_2", Present: []string{"p_host"}}
+	if h.Load("standup", again) {
+		t.Error("the new room inherited the old one's lock")
+	}
+	if admitted, _ := h.Returning("standup", "p_old"); admitted {
+		t.Error("the new room inherited the old one's guests")
+	}
+	// A late notice about the old run changes nothing for the new one.
+	h.Forget("standup", run)
+	if _, known := h.Allowed("standup", "RM_2", "p_new"); !known {
+		t.Error("the old run closing made the hub forget the new one")
+	}
+}
+
+func TestLockWinsOverAGuestBeingLetIn(t *testing.T) {
+	h, _ := newHub()
+	h.Load("standup", open("p_host"))
+	h.SetLocked("standup", locked("p_host"))
+	if h.AdmitUnlocked("standup", "p_late") || allowed(t, h, "standup", "p_late") {
+		t.Error("a guest slipped in as the room was locked")
+	}
+}
+
+func TestNobodyAsksToJoinAnOpenRoom(t *testing.T) {
+	h, _ := newHub()
+	h.Load("standup", locked("p_host"))
+	h.SetLocked("standup", open("p_host"))
+	if _, err := h.Knock("standup", "Ada"); err != ErrNotLocked {
+		t.Errorf("err = %v, want ErrNotLocked: nobody would answer", err)
+	}
+}
+
+func TestUnlockingKeepsWhoWasLetIn(t *testing.T) {
+	h, _ := newHub()
+	h.Load("standup", locked("p_host", "p_ada"))
+	h.SetLocked("standup", open("p_host", "p_ada"))
+	if admitted, _ := h.Returning("standup", "p_ada"); !admitted {
+		t.Error("unlocking the room forgot a guest who was inside")
+	}
+	h.SetLocked("standup", locked("p_host"))
+	if allowed(t, h, "standup", "p_ada") {
+		t.Error("locking admits only the people present")
+	}
+}
+
+func TestAnswerSurvivesACancelledRequest(t *testing.T) {
+	h, _ := newHub()
+	k, _ := h.Knock("standup", "Ada")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.Decide("standup", k.ID, true)
+	h.Wait(ctx, "standup", k)
+	again, ok := h.Resume("standup", k.ID)
+	if !ok {
+		t.Fatal("the answer went to a connection that was gone")
+	}
+	if got := wait(h, again, time.Second); got != Admitted {
+		t.Errorf("outcome = %v", got)
+	}
+}
+
+func TestVersionsGrowAcrossARestart(t *testing.T) {
+	before, c := newHub()
+	for range 5 {
+		_, _ = before.Knock("standup", "Ada")
+	}
+	c.advance(time.Second)
+	after := New()
+	after.now = c.now
+	if empty, last := after.Pending("standup").Version, before.Pending("standup").Version; empty <= last {
+		t.Errorf("version %d after a restart, %d before: hosts would ignore it", empty, last)
+	}
+	empty := after.Pending("standup").Version
+	_, _ = after.Knock("standup", "Bo")
+	if got := after.Pending("standup").Version; got <= empty {
+		t.Errorf("version %d after a new request, %d before it", got, empty)
 	}
 }

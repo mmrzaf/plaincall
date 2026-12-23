@@ -13,6 +13,12 @@ describe('describeConnectError', () => {
     expect(describeConnectError(ConnectionError.internal('could not establish pc connection')).title).toBe(
       'Audio and video could not get through',
     );
+    expect(describeConnectError(ConnectionError.internal('could not establish publisher connection, state: failed')).title).toBe(
+      'Audio and video could not get through',
+    );
+    expect(describeConnectError(ConnectionError.internal('could not establish signal connection: closed')).title).toBe(
+      'Could not reach the call server',
+    );
   });
 
   it('reports an unreachable server', () => {

@@ -18,7 +18,7 @@ import {
   PinOff,
   Settings,
   Shuffle,
-  SignalLow,
+  Signal,
   UserX,
   Volume2,
   Users,
@@ -49,7 +49,7 @@ const ICONS = {
   pinOff: PinOff,
   settings: Settings,
   shuffle: Shuffle,
-  signalLow: SignalLow,
+  signal: Signal,
   userX: UserX,
   volume: Volume2,
   users: Users,
@@ -67,7 +67,14 @@ export function icon(name: IconName, size = 20): SVGElement {
   return svg;
 }
 
-/** Replaces the contents of an element with an icon. */
+const shown = new WeakMap<Element, IconName>();
+
+/**
+ * Shows an icon as the only content of an element. It is replaced only when it
+ * changes: a click is lost when what was pressed is gone before the release.
+ */
 export function setIcon(element: Element, name: IconName, size = 20): void {
+  if (shown.get(element) === name) return;
+  shown.set(element, name);
   element.replaceChildren(icon(name, size));
 }

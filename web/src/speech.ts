@@ -47,7 +47,7 @@ export function levelOf(samples: Float32Array): number {
  * copy, which goes nowhere but the level meter. Returns a function that stops
  * listening and releases the copy.
  */
-export function watchMutedSpeech(track: LocalAudioTrack, onSpeech: () => void): () => void {
+function watchMutedSpeech(track: LocalAudioTrack, onSpeech: () => void): () => void {
   const copy = track.mediaStreamTrack.clone();
   copy.enabled = true;
   const context = new AudioContext();
@@ -65,4 +65,28 @@ export function watchMutedSpeech(track: LocalAudioTrack, onSpeech: () => void): 
     copy.stop();
     void context.close();
   };
+}
+
+/** While the microphone is muted, listens for speech, to say that nobody hears it. */
+export class MutedSpeechWatch {
+  private watched: { track: LocalAudioTrack; stop: () => void } | undefined;
+
+  constructor(private readonly onSpeech: () => void) {}
+
+  /** Listens to a muted microphone, or to nothing. */
+  watch(muted: LocalAudioTrack | undefined): void {
+    if (this.watched?.track === muted) return;
+    this.stop();
+    if (!muted) return;
+    try {
+      this.watched = { track: muted, stop: watchMutedSpeech(muted, this.onSpeech) };
+    } catch {
+      // No Web Audio here. The hint is a convenience; the call works without it.
+    }
+  }
+
+  stop(): void {
+    this.watched?.stop();
+    this.watched = undefined;
+  }
 }

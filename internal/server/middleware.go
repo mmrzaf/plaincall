@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -43,7 +44,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				s.log.Error("panic while handling request", "panic", recovered, "path", r.URL.Path)
+				s.log.Error("panic while handling request", "panic", recovered, "path", r.URL.Path, "stack", string(debug.Stack()))
 				writeError(w, http.StatusInternalServerError, "internal", "Something went wrong.")
 			}
 		}()

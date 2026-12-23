@@ -1,4 +1,3 @@
-
 export type Role = 'member' | 'guest';
 
 export interface JoinGrant {
@@ -22,6 +21,11 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+/** Whether an error is likely to pass: the network or the server is away, or busy. */
+export function isPassing(error: ApiError): boolean {
+  return error.status === 0 || error.status >= 500 || error.code === 'rate_limited';
 }
 
 interface RequestOptions {

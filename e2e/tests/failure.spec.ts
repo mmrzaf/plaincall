@@ -55,8 +55,17 @@ test('with the room service down, guests and hosts are told the server is not re
   await host.context.close();
 });
 
-test('when the media server cannot be reached, a host is told so', async ({ browser }) => {
+test('when the media server cannot be reached, a host is told so and not joined behind the page', async ({ browser }) => {
   const host = await lobbyOn(browser, NO_MEDIA, 'Hal', needKey());
+  let joins = 0;
+  host.page.on('request', (request) => {
+    if (request.url().endsWith('/api/join')) joins++;
+  });
   await expect(host.page.getByRole('heading', { name: 'Could not reach the call server' })).toBeVisible({ timeout: 60_000 });
+  // Coming back on its own is for calls that were running. It would show as
+  // another request to join within a second or two.
+  const before = joins;
+  await host.page.waitForTimeout(3500);
+  expect(joins).toBe(before);
   await host.context.close();
 });

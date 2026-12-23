@@ -1,8 +1,10 @@
-// Chat travels as small data messages between the browsers in a room. Nothing
+// Chat travels as small messages between the browsers in a room. Nothing
 // is stored: people who join later do not see earlier messages.
 
 export const CHAT_TOPIC = 'chat';
 export const MAX_CHAT_LENGTH = 500;
+/** The longest encoded message. JSON writes some characters as six, such as \u001f. */
+export const MAX_ENCODED_CHAT = MAX_CHAT_LENGTH * 6 + 64;
 /** How many messages a person can send in `RATE_WINDOW_MS`. */
 const RATE_LIMIT = 5;
 const RATE_WINDOW_MS = 5000;
@@ -19,21 +21,28 @@ export interface ChatMessage {
   mine: boolean;
 }
 
+/** After this long, the next message from the same person says again who and when. */
+const GROUP_MS = 5 * 60_000;
+
+/** Whether `next` continues what the same person just wrote, so it needs no name and time. */
+export function continues(previous: ChatMessage | undefined, next: ChatMessage): boolean {
+  return previous !== undefined && previous.from === next.from && next.at.getTime() - previous.at.getTime() < GROUP_MS;
+}
+
 /** Tidies text typed by a person. Returns null when there is nothing to send. */
 export function cleanChatText(raw: string): string | null {
   const text = raw.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   return text === '' ? null : text.slice(0, MAX_CHAT_LENGTH);
 }
 
-export function encodeChat(text: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(JSON.stringify({ text }));
+export function encodeChat(text: string): string {
+  return JSON.stringify({ text });
 }
 
-/** Reads a received message. Anything malformed or oversized is ignored. */
-export function decodeChat(payload: Uint8Array): string | null {
-  if (payload.byteLength > MAX_CHAT_LENGTH * 4 + 64) return null;
+/** Reads a received message. Anything malformed is ignored. */
+export function decodeChat(message: string): string | null {
   try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(payload));
+    const parsed: unknown = JSON.parse(message);
     if (typeof parsed !== 'object' || parsed === null) return null;
     const text = (parsed as { text?: unknown }).text;
     return typeof text === 'string' ? cleanChatText(text) : null;

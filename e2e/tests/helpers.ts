@@ -179,23 +179,24 @@ export async function receivedFrames(page: Page): Promise<{ width: number; fps: 
 
 // ---- LiveKit cleanup --------------------------------------------------------
 
-function adminToken(): string {
+/** LiveKit lets an admin token manage only the room it names. */
+function adminToken(room?: string): string {
   const key = process.env['LIVEKIT_API_KEY'] ?? '';
   const secret = process.env['LIVEKIT_API_SECRET'] ?? '';
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ iss: key, nbf: now - 10, exp: now + 60, video: { roomList: true, roomCreate: true, roomAdmin: true } })}`;
+  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ iss: key, nbf: now - 10, exp: now + 60, video: { room, roomList: true, roomCreate: true, roomAdmin: true } })}`;
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
-export async function roomService(method: string, body: unknown): Promise<any> {
+export async function roomService(method: string, body: { room?: string; [field: string]: unknown }): Promise<any> {
   const api = (process.env['LIVEKIT_API_URL'] ?? '').replace(/\/+$/, '');
   const res = await fetch(`${api}/twirp/livekit.RoomService/${method}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken()}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken(body.room)}` },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`${method}: ${res.status}`);
+  if (!res.ok) throw new Error(`${method}: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
@@ -214,7 +215,8 @@ export async function deleteTestRooms(): Promise<number> {
 
 /** Identities of everyone LiveKit lists in `room`, or none when it does not exist. */
 export async function identitiesIn(room: string): Promise<string[]> {
-  const { participants = [] } = await roomService('ListParticipants', { room }).catch(() => ({ participants: [] }));
+  if (!(await roomNames()).includes(room)) return [];
+  const { participants = [] } = await roomService('ListParticipants', { room });
   return (participants as { identity: string }[]).map((p) => p.identity);
 }
 

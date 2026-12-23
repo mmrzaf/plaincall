@@ -1,9 +1,11 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,9 +28,12 @@ type fakeLiveKit struct {
 	mu          sync.Mutex
 	presence    rtc.Presence
 	presenceErr error
-	actionErr   error
-	room        rtc.Room // what OpenRoom reports
-	openErr     error
+	// afterPresence runs once, after the next presence was read but before the
+	// caller sees it: a change that races the request.
+	afterPresence func()
+	actionErr     error
+	room          rtc.Room // what OpenRoom reports
+	openErr       error
 
 	presenceCalls int
 	opened        []openCall
@@ -83,9 +88,14 @@ func (f *fakeLiveKit) ReadRejoin(proof string) (rtc.Rejoin, error) {
 
 func (f *fakeLiveKit) Presence(context.Context, string) (rtc.Presence, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.presenceCalls++
-	return f.presence, f.presenceErr
+	presence, err, race := f.presence, f.presenceErr, f.afterPresence
+	f.afterPresence = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
+	return presence, err
 }
 
 // setPresence changes what the room looks like, safely while requests run.
@@ -108,7 +118,7 @@ func (f *fakeLiveKit) SendData(_ context.Context, room, topic string, data []byt
 	return f.actionErr
 }
 
-// ReadWebhook accepts a body of the form {"kind","room","identity","role"}
+// ReadWebhook accepts a body of the form {"kind","room","sid","identity","role"}
 // when the Authorization header is "signed". Real signature checks are tested
 // in the rtc package.
 func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
@@ -118,13 +128,14 @@ func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
 	var body struct {
 		Kind     rtc.EventKind `json:"kind"`
 		Room     string        `json:"room"`
+		SID      string        `json:"sid"`
 		Identity string        `json:"identity"`
 		Role     rtc.Role      `json:"role"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return rtc.Event{}, err
 	}
-	return rtc.Event{Kind: body.Kind, Room: body.Room, Identity: body.Identity, Role: body.Role}, nil
+	return rtc.Event{Kind: body.Kind, Room: body.Room, RoomSID: body.SID, Identity: body.Identity, Role: body.Role}, nil
 }
 
 func (f *fakeLiveKit) tokenCalls() []tokenCall {
@@ -446,14 +457,15 @@ func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name  string
 		trust bool
-		xff   string
+		xff   []string
 		want  string
 	}{
-		{"direct", false, "", "192.0.2.1"},
-		{"header ignored when not trusted", false, "203.0.113.9", "192.0.2.1"},
-		{"last entry when trusted", true, "6.6.6.6, 203.0.113.9", "203.0.113.9"},
-		{"single entry when trusted", true, "203.0.113.9", "203.0.113.9"},
-		{"no header when trusted", true, "", "192.0.2.1"},
+		{"direct", false, nil, "192.0.2.1"},
+		{"header ignored when not trusted", false, []string{"203.0.113.9"}, "192.0.2.1"},
+		{"last entry when trusted", true, []string{"6.6.6.6, 203.0.113.9"}, "203.0.113.9"},
+		{"single entry when trusted", true, []string{"203.0.113.9"}, "203.0.113.9"},
+		{"last line when the proxy adds its own", true, []string{"6.6.6.6", "203.0.113.9"}, "203.0.113.9"},
+		{"no header when trusted", true, nil, "192.0.2.1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -461,8 +473,8 @@ func TestClientIP(t *testing.T) {
 			s := New(Options{Config: config.Config{TrustProxyHeaders: tt.trust}, LiveKit: h.lk})
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.RemoteAddr = "192.0.2.1:5555"
-			if tt.xff != "" {
-				req.Header.Set("X-Forwarded-For", tt.xff)
+			for _, line := range tt.xff {
+				req.Header.Add("X-Forwarded-For", line)
 			}
 			if got := s.clientIP(req); got != tt.want {
 				t.Errorf("clientIP = %q, want %q", got, tt.want)
@@ -471,8 +483,25 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
+func TestLimitKey(t *testing.T) {
+	s := New(Options{Config: config.Config{}, LiveKit: &fakeLiveKit{}})
+	for remote, want := range map[string]string{
+		"192.0.2.1:5555":              "192.0.2.1",
+		"[2001:db8:1:2:3:4:5:6]:5555": "2001:db8:1:2::/64",
+		"[2001:db8:1:2:9:9:9:9]:5555": "2001:db8:1:2::/64",
+		"[::ffff:192.0.2.1]:5555":     "::ffff:192.0.2.1",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = remote
+		if got := s.limitKey(req); got != want {
+			t.Errorf("limitKey(%s) = %q, want %q", remote, got, want)
+		}
+	}
+}
+
 func TestMemberActions(t *testing.T) {
 	h := newHarness(t)
+	h.lk.setPresence(openRoom(host))
 	auth := []string{"Authorization", bearer(memberKey)}
 
 	if rec := h.post("/api/rooms/standup/kick", `{"identity":"p_abc"}`, auth...); rec.Code != http.StatusNoContent {
@@ -617,6 +646,36 @@ func TestStatic(t *testing.T) {
 	}
 	if rec := h.do(http.MethodGet, "/etc/passwd", ""); !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 		t.Errorf("/etc/passwd served %q", rec.Body.String())
+	}
+}
+
+func TestAssetsAreCompressed(t *testing.T) {
+	h := newHarness(t)
+	script := strings.Repeat("console.log('hello');", 200)
+	h.srv = New(Options{LiveKit: h.lk, Assets: fstest.MapFS{"assets/app.js": {Data: []byte(script)}}})
+	h.handler = h.srv.Handler()
+
+	for _, accept := range []string{"", "br", "gzip;q=0", "gzip; q=0.0"} {
+		rec := h.do(http.MethodGet, "/assets/app.js", "", "Accept-Encoding", accept)
+		if rec.Body.String() != script || rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("Accept-Encoding %q: got %q", accept, rec.Header().Get("Content-Encoding"))
+		}
+	}
+	for _, accept := range []string{"gzip", "gzip, deflate, br, zstd", "br, GZIP;q=0.5"} {
+		rec := h.do(http.MethodGet, "/assets/app.js", "", "Accept-Encoding", accept)
+		if rec.Header().Get("Content-Encoding") != "gzip" || rec.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("Accept-Encoding %q: headers = %v", accept, rec.Header())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Errorf("Content-Type = %q", ct)
+		}
+		z, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(z); string(got) != script {
+			t.Errorf("Accept-Encoding %q: unpacked to %d bytes, want %d", accept, len(got), len(script))
+		}
 	}
 }
 

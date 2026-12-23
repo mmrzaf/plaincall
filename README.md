@@ -26,13 +26,15 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Dropped connections come back.** LiveKit resumes short drops on its own. When a drop outlasts that, PlainCall joins again as the same person, with the microphone and camera as they were, and keeps trying for five minutes while the network or the server is away. A guest who was let in comes back in without asking, even into a locked room; a removed guest does not.
 
-**Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages.
+**Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages. Web addresses in them can be clicked.
 
 **Raise hand** puts a hand on your tile and moves you to the top of the People list; a host can lower it. **Keyboard shortcuts:** M mutes, V toggles video, H raises a hand, C and P open chat and people, holding Space talks while muted, and ? lists them.
 
 **Pinning** shows one person large for the viewer who pinned them. It changes nothing for anyone else.
 
-**Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. If every host leaves, guests already in the call stay until they leave or a host ends it.
+**Closing the tab** during a call with others asks first, for hosts and for whoever is sharing their screen.
+
+**Guests** enter a name. If a host is in the room, they join. If not, they see a waiting screen and join the moment a host arrives. If the room is locked, they ask to join instead: every host sees the request and can let them in or turn them away, and unlocking the room lets everyone waiting in. A chime and the tab's title point out a request to hosts, and tell a guest who had to wait that they are in; Settings can turn the chime off. If every host leaves, guests already in the call stay until they leave or a host ends it.
 
 ## Quick start for development
 
@@ -74,7 +76,7 @@ PlainCall reads environment variables.
 | `PLAINCALL_ADDR` | no | Listen address. Default `:8080`. |
 | `PLAINCALL_MAX_PARTICIPANTS` | no | People per room, 2 to 500. Default `20`. A full room tells the next person it is full. |
 | `PLAINCALL_METRICS_ADDR` | no | A second listen address, such as `:9090`, serving Prometheus metrics at `/metrics`. Off by default. Keep it off the public network. See [Monitoring](docs/DEPLOYMENT.md#monitoring). |
-| `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the client address from `X-Forwarded-For`. Default `false`. |
+| `PLAINCALL_TRUST_PROXY_HEADERS` | no | `true` when behind a reverse proxy, so rate limits use the last address in `X-Forwarded-For`, the one your own proxy adds. Default `false`. |
 | `PLAINCALL_BRAND_NAME`, `_NOTICE`, `_ACCENT`, `_LOGO`, `_FAVICON` | no | Present PlainCall under your own name, colour and images. See [Branding](docs/DEPLOYMENT.md#branding). |
 
 ## HTTP API
@@ -88,7 +90,7 @@ The web app is the only intended client.
 | `POST /api/rooms/{room}/mute` | `{"identity"}` or `{"all": true}` | Mutes one person's microphone, or every guest's. Needs a key. People can unmute themselves. |
 | `POST /api/rooms/{room}/lock` | `{"locked": true}` | Locks or unlocks the room. Needs a key. |
 | `POST /api/rooms/{room}/end` | none | Ends the call for everyone. Needs a key. |
-| `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also receive this list as a data message on the `plaincall.knocks` topic whenever it changes. |
+| `GET /api/rooms/{room}/knocks` | | `{"version", "knocks": [{"id", "name", "since"}]}`: who is asking to join. Needs a key. Hosts in the call also get a data message on the `plaincall.knocks` topic whenever it changes. A participant could forge that message, so treat it as a hint to read the list again. |
 | `POST /api/rooms/{room}/knocks/{id}` | `{"admit": true}` or `false` | Lets the person in or turns them away. Needs a key. |
 | `POST /api/livekit/webhook` | LiveKit event | Receives LiveKit's signed webhooks. Anything not signed with the LiveKit API secret is refused. |
 | `GET /healthz` | | `ok` while the process runs. The container health check uses it. |
@@ -105,7 +107,7 @@ A participant's role travels inside the signed LiveKit token as the `role` attri
 - **Keys are passwords.** Anyone with a key is a host everywhere. The browser stores it in local storage, so use the "Forget key" link on shared computers. To revoke someone, remove their entry from `PLAINCALL_KEYS` and restart.
 - **Chat is not stored or logged**, and messages pass through the media server like the video does.
 - **Muting is a request.** A host can mute someone's microphone, and that person can turn it back on.
-- **Wrong keys are rate-limited**: 10 per ten minutes per address. Other API requests are limited to 600 a minute per address, enough for an office behind one address to join at once.
+- **Wrong keys are rate-limited**: 10 per ten minutes per address. Other API requests are limited to 600 a minute per address, enough for an office behind one address to join at once. An IPv6 `/64` network counts as one address.
 - **Calls are encrypted between each browser and the media server, not end to end.** The server operator can technically see media.
 - **Screen-share audio** works in Chrome, Edge and other Chromium browsers when sharing a browser tab (and on Windows or ChromeOS, the whole system). Firefox and Safari share video only. Phones cannot share their screens from a browser.
 

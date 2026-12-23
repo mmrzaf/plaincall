@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,8 +28,9 @@ const (
 	// Wrong keys allowed per client address every ten minutes.
 	keyFailuresPer10Minutes = 10
 	// How long a guest's join request waits for a host or an answer before
-	// the browser is told to ask again. It stays below the server's write
-	// timeout and common proxy timeouts.
+	// the browser is told to ask again. It stays well below the HTTP server's
+	// write timeout, to leave time for LiveKit's answers, and below common
+	// proxy timeouts.
 	defaultWaitTimeout = 25 * time.Second
 	// How often abandoned join requests and expired removals are cleared.
 	sweepInterval = 5 * time.Second
@@ -78,10 +80,15 @@ type Server struct {
 	failures *ratelimit.Limiter
 	hub      *rooms.Hub
 	wait     time.Duration
+	// draining ends every guest's wait when the server shuts down.
+	draining context.Context
+	drain    context.CancelFunc
 	brand    branding
 	// index is the app's index page with the brand in it, or nil when the
 	// app has not been built.
 	index []byte
+	// packed holds the app's compressed files, by name.
+	packed map[string][]byte
 	// webhooks is true once a verified webhook from LiveKit has arrived.
 	webhooks atomic.Bool
 	// webhookCheck is set while a check for missing webhooks is pending or
@@ -105,6 +112,7 @@ func New(opts Options) *Server {
 	if registry == nil {
 		registry = metrics.New()
 	}
+	draining, drain := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:      opts.Config,
 		lk:       opts.LiveKit,
@@ -114,6 +122,8 @@ func New(opts Options) *Server {
 		failures: ratelimit.New(keyFailuresPer10Minutes, 10*time.Minute),
 		hub:      rooms.New(),
 		wait:     wait,
+		draining: draining,
+		drain:    drain,
 		brand:    newBranding(opts.Config.Brand),
 		metrics:  newInstruments(registry),
 	}
@@ -127,8 +137,13 @@ func New(opts Options) *Server {
 			panic(err)
 		}
 	}
+	s.packed = packAssets(opts.Assets)
 	return s
 }
+
+// Drain answers every waiting guest at once, so a shutdown does not have to
+// outlast their requests. Their browsers ask again until a server is back.
+func (s *Server) Drain() { s.drain() }
 
 // Maintain clears abandoned join requests and expired removals until ctx
 // ends, and tells hosts when the requests in their room change.
@@ -169,13 +184,25 @@ func (s *Server) Handler() http.Handler {
 	return s.recoverer(s.securityHeaders(s.logRequests(mux)))
 }
 
-// clientIP returns the address used to rate-limit a request.
+// limitKey names who a request counts against. An IPv6 client is its /64: that
+// is one network, like one IPv4 address, and anyone on it can pick a new
+// address within it for every request.
+func (s *Server) limitKey(r *http.Request) string {
+	ip := s.clientIP(r)
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return ip
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
+// clientIP returns the address a request came from.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxyHeaders {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			// The last entry is the one added by our own proxy; earlier
-			// entries are supplied by the client and cannot be trusted.
-			parts := strings.Split(forwarded, ",")
+		// The last entry of the last line is the one added by our own proxy;
+		// earlier ones are supplied by the client and cannot be trusted.
+		if lines := r.Header.Values("X-Forwarded-For"); len(lines) > 0 {
+			parts := strings.Split(lines[len(lines)-1], ",")
 			if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
 				return ip
 			}

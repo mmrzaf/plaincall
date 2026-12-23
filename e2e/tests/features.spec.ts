@@ -129,7 +129,7 @@ test('after a long outage a guest comes back as the same person, camera on, with
   test.setTimeout(180_000);
   const room = randomRoom();
   const host = await newUser(browser, { preferences: noMedia });
-  const guest = await newUser(browser, { preferences: { ...noMedia, cameraOn: true } });
+  const guest = await newUser(browser, { preferences: { ...noMedia, micOn: true, cameraOn: true } });
   await joinCall(host.page, room, 'Hal', { key: needKey() });
   await joinCall(guest.page, room, 'Gus', { count: 2 });
   await openPeople(host.page);
@@ -140,13 +140,24 @@ test('after a long outage a guest comes back as the same person, camera on, with
   // The guest's own view empties once LiveKit has given up.
   await expect(tiles(guest.page)).toHaveCount(1, { timeout: 90_000 });
   await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeVisible();
+  // They are cut off, not alone in the call.
+  await expect(guest.page.getByText('Waiting for others to join')).toBeHidden();
   await guest.context.setOffline(false);
 
   await expect(guest.page.locator('.banner', { hasText: 'Reconnecting' })).toBeHidden({ timeout: 30_000 });
   await expect(tiles(guest.page)).toHaveCount(2);
   await expect(tiles(host.page)).toHaveCount(2);
   await expectVideo(host.page, remoteVideo('Gus'));
+  await expect(tile(host.page, 'Gus').locator('.badge[title="Muted"]')).toHaveCount(0);
   await expect(host.page.getByRole('button', { name: 'Let Gus in' })).toHaveCount(0);
+
+  // Messages go both ways again.
+  for (const [from, to, text] of [[guest, host, 'back again'], [host, guest, 'welcome back']] as const) {
+    await from.page.getByRole('button', { name: 'Chat' }).click();
+    await from.page.getByLabel('Message', { exact: true }).fill(text);
+    await from.page.getByRole('button', { name: 'Send' }).click();
+    await expect(to.page.locator('.chat-text', { hasText: text })).toHaveCount(1);
+  }
 
   await guest.context.close();
   await host.context.close();
@@ -238,7 +249,7 @@ test('copy link puts the room address on the clipboard', async ({ browser }) => 
   const room = randomRoom();
   const { context, page } = await newUser(browser, { preferences: noMedia });
   await joinCall(page, room, 'Hal', { key });
-  await page.getByRole('banner').getByRole('button', { name: 'Copy link' }).click();
+  await page.getByRole('button', { name: 'Copy link' }).click();
   await expect(page.locator('.toast')).toContainText('Link copied');
   const origin = new URL(page.url()).origin;
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/${room}`);
@@ -280,6 +291,7 @@ test('keyboard shortcuts work the call, and typing in chat is left alone', async
   await joinCall(host.page, room, 'Hal', { key: needKey() });
   const page = host.page;
 
+  await expect(page.getByRole('button', { name: 'Mute', exact: true })).toBeEnabled();
   await page.keyboard.press('m');
   await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
   // Hold Space to talk.

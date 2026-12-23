@@ -69,6 +69,11 @@ export function deviceErrorMessage(error: unknown, what: 'microphone' | 'camera'
   }
 }
 
+/** True when the browser, or the person asked by it, does not allow the device. */
+export function isDenied(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+}
+
 /** True when the browser was told to abandon a screen-share prompt. */
 export function isScreenShareCancelled(error: unknown): boolean {
   return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError');

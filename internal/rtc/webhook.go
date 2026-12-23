@@ -23,16 +23,16 @@ type EventKind string
 // The events PlainCall acts on. LiveKit sends others too; they are ignored.
 const (
 	EventParticipantJoined EventKind = "participant_joined"
-	EventParticipantLeft   EventKind = "participant_left"
 	EventRoomFinished      EventKind = "room_finished"
 )
 
 // Event is a webhook notification from LiveKit. It reports that something
 // happened; LiveKit's room service stays the authority on the current state.
 type Event struct {
-	ID   string
 	Kind EventKind
 	Room string
+	// RoomSID is LiveKit's name for this run of the room, as in Room.SID.
+	RoomSID string
 	// Identity and Role describe the participant, for participant events.
 	Identity string
 	Role     Role
@@ -44,9 +44,9 @@ type webhookClaims struct {
 }
 
 type webhookBody struct {
-	ID    string    `json:"id"`
 	Event EventKind `json:"event"`
 	Room  struct {
+		SID  string `json:"sid"`
 		Name string `json:"name"`
 	} `json:"room"`
 	Participant struct {
@@ -85,9 +85,9 @@ func (c *Client) ReadWebhook(r *http.Request) (Event, error) {
 		return Event{}, fmt.Errorf("decode webhook: %w", err)
 	}
 	return Event{
-		ID:       decoded.ID,
 		Kind:     decoded.Event,
 		Room:     decoded.Room.Name,
+		RoomSID:  decoded.Room.SID,
 		Identity: decoded.Participant.Identity,
 		Role:     roleOf(decoded.Participant.Attributes),
 	}, nil

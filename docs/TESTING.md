@@ -10,7 +10,7 @@
 
 `LIVEKIT_TEST_KEY` and `LIVEKIT_TEST_SECRET` default to LiveKit's `--dev` credentials. CI runs all of this on every push to `develop` and `main`, and again on a release tag before anything is published.
 
-The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, raised hands, keyboard shortcuts and hold-to-talk, keyboard focus in the People panel, join and leave announcements, the empty room and the draggable self-view, recent rooms, the speaker test, connection details, reconnecting after a short drop and rejoining after a long one, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
+The browser tests cover joining, waiting and admission, asking to join a locked room, tokens reused after a lock, a removal or the end of a call, moderation (removing, muting, locking, a full room), screen sharing, switching a share between text and motion, stereo shared audio and the data saver (they read the real encoder settings and received sizes from the browser), chat, pinning, raised hands, keyboard shortcuts and hold-to-talk, keyboard focus in the People panel, join and leave announcements, the empty room and the draggable self-view, recent rooms, the speaker test, connection details, reconnecting after a short drop and rejoining after a long one, cameras that open slowly or are turned off while opening, requests that fail or meet a busy server, forged join requests, the chime and tab title for join requests and being let in, the question before a host closes the tab, links in chat, blocked devices, a six-person layout, the phone layout, host key handling and the failure messages. They use fake cameras and microphones, so they check that media flows, not how it looks or sounds.
 
 ## Manual checks before a release
 
@@ -27,6 +27,7 @@ Try these on the deployed site. The first two sections are the ones automation c
 **Phones**
 - Rotate the phone during a call. Tiles stay whole and nothing scrolls the page.
 - Lock the screen and return. The call comes back.
+- Turn the phone on its side. The controls shrink to icons and the panels open beside the people.
 - Screen sharing is not offered on phone browsers. The Share button is hidden.
 
 **Layout.** With real cameras, try 1, 2, 3, 4, 6 and 8 people on a desktop and on a phone in portrait.
