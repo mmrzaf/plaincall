@@ -26,7 +26,7 @@ browser ──https──► Traefik ──► plaincall   web app and /api (Go)
 
 **Dropped connections come back.** LiveKit resumes short drops on its own. When a drop outlasts that, PlainCall joins again as the same person, with the microphone and camera as they were, and keeps trying for five minutes while the network or the server is away. A guest who was let in comes back in without asking, even into a locked room; a removed guest does not.
 
-**Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages.
+**Chat** sits next to People and Settings. Messages go straight between the browsers in the call and are not stored, so someone who joins later does not see earlier messages. Web addresses in them can be clicked.
 
 **Raise hand** puts a hand on your tile and moves you to the top of the People list; a host can lower it. **Keyboard shortcuts:** M mutes, V toggles video, H raises a hand, C and P open chat and people, holding Space talks while muted, and ? lists them.
 

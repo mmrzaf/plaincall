@@ -1154,8 +1154,19 @@ video {
 }
 
 .chat-name {
+  overflow: hidden;
   color: var(--text);
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-meta time {
+  flex: none;
+}
+
+.chat-text a {
+  color: var(--accent-text);
 }
 
 .chat-message.mine .chat-name {

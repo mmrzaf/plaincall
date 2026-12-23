@@ -21,6 +21,14 @@ export interface ChatMessage {
   mine: boolean;
 }
 
+/** After this long, the next message from the same person says again who and when. */
+const GROUP_MS = 5 * 60_000;
+
+/** Whether `next` continues what the same person just wrote, so it needs no name and time. */
+export function continues(previous: ChatMessage | undefined, next: ChatMessage): boolean {
+  return previous !== undefined && previous.from === next.from && next.at.getTime() - previous.at.getTime() < GROUP_MS;
+}
+
 /** Tidies text typed by a person. Returns null when there is nothing to send. */
 export function cleanChatText(raw: string): string | null {
   const text = raw.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();

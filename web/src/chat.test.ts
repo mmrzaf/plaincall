@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT_LENGTH, MAX_ENCODED_CHAT, SendLimiter, cleanChatText, decodeChat, encodeChat } from './chat';
+import { MAX_CHAT_LENGTH, MAX_ENCODED_CHAT, SendLimiter, cleanChatText, continues, decodeChat, encodeChat, type ChatMessage } from './chat';
 
 describe('chat text', () => {
   it('trims and tidies what people type', () => {
@@ -47,5 +47,16 @@ describe('send limit', () => {
     expect(limiter.allow()).toBe(false);
     now = 1000;
     expect(limiter.allow()).toBe(true);
+  });
+});
+
+describe('continues', () => {
+  const at = (minute: number, from = 'p_gus'): ChatMessage => ({ id: minute, from, name: 'Gus', text: 'x', at: new Date(2026, 0, 1, 9, minute), mine: false });
+
+  it('groups messages from one person until five minutes pass', () => {
+    expect(continues(undefined, at(0))).toBe(false);
+    expect(continues(at(0), at(4))).toBe(true);
+    expect(continues(at(0), at(5))).toBe(false);
+    expect(continues(at(0, 'p_ada'), at(1))).toBe(false);
   });
 });

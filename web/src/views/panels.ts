@@ -1,7 +1,8 @@
 import { Participant, Room } from 'livekit-client';
 import { append, field, h, setText } from '../dom';
 import { icon } from '../icons';
-import { MAX_CHAT_LENGTH, MAX_KEPT, type ChatMessage } from '../chat';
+import { MAX_CHAT_LENGTH, MAX_KEPT, continues, type ChatMessage } from '../chat';
+import { splitLinks } from '../links';
 import type { Knock } from '../api';
 import { displayName, initials } from './tiles';
 import { deviceOptionsFor, type DeviceSelectors } from './devicePicker';
@@ -332,7 +333,7 @@ export class ChatPanel {
     placeholder: 'Message everyone',
     'aria-label': 'Message',
   });
-  private lastFrom = '';
+  private last: ChatMessage | undefined;
 
   constructor(
     private readonly send: (text: string) => Promise<boolean>,
@@ -370,15 +371,19 @@ export class ChatPanel {
     const nearEnd = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
     this.empty.hidden = true;
 
-    const sameSender = this.lastFrom === message.from;
-    this.lastFrom = message.from;
-    const time = message.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const follow = continues(this.last, message);
+    this.last = message;
+    const time = message.at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     this.list.append(
       h(
         'li',
-        { class: `chat-message${message.mine ? ' mine' : ''}${sameSender ? ' follow' : ''}` },
+        { class: `chat-message${message.mine ? ' mine' : ''}${follow ? ' follow' : ''}` },
         h('div', { class: 'chat-meta' }, h('span', { class: 'chat-name' }, message.mine ? 'You' : message.name), h('time', null, time)),
-        h('p', { class: 'chat-text' }, message.text),
+        h(
+          'p',
+          { class: 'chat-text' },
+          ...splitLinks(message.text).map(({ text, href }) => (href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text) : text)),
+        ),
       ),
     );
     while (this.list.children.length > MAX_KEPT) this.list.firstElementChild?.remove();
