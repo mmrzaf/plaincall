@@ -1,9 +1,11 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -634,6 +636,36 @@ func TestStatic(t *testing.T) {
 	}
 	if rec := h.do(http.MethodGet, "/etc/passwd", ""); !strings.Contains(rec.Body.String(), "<title>PlainCall</title>") {
 		t.Errorf("/etc/passwd served %q", rec.Body.String())
+	}
+}
+
+func TestAssetsAreCompressed(t *testing.T) {
+	h := newHarness(t)
+	script := strings.Repeat("console.log('hello');", 200)
+	h.srv = New(Options{LiveKit: h.lk, Assets: fstest.MapFS{"assets/app.js": {Data: []byte(script)}}})
+	h.handler = h.srv.Handler()
+
+	for _, accept := range []string{"", "br", "gzip;q=0", "gzip; q=0.0"} {
+		rec := h.do(http.MethodGet, "/assets/app.js", "", "Accept-Encoding", accept)
+		if rec.Body.String() != script || rec.Header().Get("Content-Encoding") != "" {
+			t.Errorf("Accept-Encoding %q: got %q", accept, rec.Header().Get("Content-Encoding"))
+		}
+	}
+	for _, accept := range []string{"gzip", "gzip, deflate, br, zstd", "br, GZIP;q=0.5"} {
+		rec := h.do(http.MethodGet, "/assets/app.js", "", "Accept-Encoding", accept)
+		if rec.Header().Get("Content-Encoding") != "gzip" || rec.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("Accept-Encoding %q: headers = %v", accept, rec.Header())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Errorf("Content-Type = %q", ct)
+		}
+		z, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := io.ReadAll(z); string(got) != script {
+			t.Errorf("Accept-Encoding %q: unpacked to %d bytes, want %d", accept, len(got), len(script))
+		}
 	}
 }
 

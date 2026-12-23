@@ -83,6 +83,8 @@ type Server struct {
 	// index is the app's index page with the brand in it, or nil when the
 	// app has not been built.
 	index []byte
+	// packed holds the app's compressed files, by name.
+	packed map[string][]byte
 	// webhooks is true once a verified webhook from LiveKit has arrived.
 	webhooks atomic.Bool
 	// webhookCheck is set while a check for missing webhooks is pending or
@@ -128,6 +130,7 @@ func New(opts Options) *Server {
 			panic(err)
 		}
 	}
+	s.packed = packAssets(opts.Assets)
 	return s
 }
 
