@@ -29,8 +29,13 @@ const (
 	MaxKnocks = 50
 )
 
-// ErrTooManyKnocks is returned when a room already holds MaxKnocks requests.
-var ErrTooManyKnocks = errors.New("too many people are asking to join")
+var (
+	// ErrTooManyKnocks is returned when a room already holds MaxKnocks requests.
+	ErrTooManyKnocks = errors.New("too many people are asking to join")
+	// ErrNotLocked is returned for a request to join a room that is open, which
+	// nobody would answer.
+	ErrNotLocked = errors.New("the room is not locked")
+)
 
 // Outcome is how a wait for a join request ended.
 type Outcome int
@@ -42,9 +47,21 @@ const (
 	Admitted
 	// Denied means a host turned the person away.
 	Denied
-	// Gone means the room closed while the person waited.
+	// Gone means the room closed, or no longer needs asking, while the person
+	// waited. They start again.
 	Gone
 )
+
+// Live is a room as LiveKit reports it.
+type Live struct {
+	// SID is LiveKit's name for this run of the room. A room that closes and
+	// opens again under the same name gets another. It is empty when LiveKit
+	// has no such room.
+	SID    string
+	Locked bool
+	// Present are the identities of everyone connected.
+	Present []string
+}
 
 // Knock is one person asking to join a locked room.
 type Knock struct {
@@ -66,11 +83,13 @@ type Knocks struct {
 }
 
 type room struct {
-	known    bool // the lock flag has been read from LiveKit
+	sid      string // the LiveKit room that known, locked and admitted are about
+	known    bool   // the lock flag has been read from LiveKit
 	locked   bool
-	admitted map[string]bool // who may be in the room while it is locked
+	admitted map[string]bool // who was let in, and may be there while it is locked
 	removed  map[string]time.Time
 	host     chan struct{} // closed when a host arrives, then replaced
+	watching int           // how many wait for host
 	knocks   []*Knock
 	// answered holds decided requests until their guest learns the outcome.
 	answered map[string]*Knock
@@ -97,52 +116,63 @@ func (h *Hub) room(name string) *room {
 			removed:  make(map[string]time.Time),
 			answered: make(map[string]*Knock),
 			host:     make(chan struct{}),
+			version:  h.firstVersion(),
 		}
 		h.rooms[name] = r
 	}
 	return r
 }
 
-// Load records the room's state as read from LiveKit. While the room is
-// locked, only the people in present may stay. It does nothing when the hub
-// already knows the room, because its own record is newer.
-func (h *Hub) Load(name string, locked bool, present []string) {
+// firstVersion is where a room's list version starts. Browsers keep the last
+// version they saw across a restart of this server, so it starts from the
+// clock: later than any version an earlier hub reached.
+func (h *Hub) firstVersion() uint64 { return uint64(h.now().UnixMilli()) }
+
+// Load records the room's state as read from LiveKit, and reports whether the
+// room is locked. It changes nothing when the hub already knows this run of the
+// room, because its own record is newer. A room LiveKit does not have is not
+// remembered, so asking for names nobody opened costs nothing.
+func (h *Hub) Load(name string, live Live) (locked bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	r := h.room(name)
-	if r.known {
-		return
+	if live.SID == "" {
+		return false
 	}
-	r.known = true
-	r.setLock(locked, present)
-}
-
-// SetLocked records that the room is being locked or unlocked. Locking an
-// unlocked room admits exactly the people in present; locking it again also
-// keeps everyone already admitted. Call it before changing LiveKit, and
-// Invalidate the room if that fails, so a join that races the change is
-// judged by the new rule.
-func (h *Hub) SetLocked(name string, locked bool, present []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	r := h.room(name)
-	if locked && r.known && r.locked {
-		for _, identity := range present {
-			r.admitted[identity] = true
-		}
-		return
+	if r.is(live.SID) {
+		return r.locked
 	}
-	r.known = true
-	r.setLock(locked, present)
-}
-
-func (r *room) setLock(locked bool, present []string) {
-	r.locked = locked
 	clear(r.admitted)
-	if locked {
-		for _, identity := range present {
-			r.admitted[identity] = true
-		}
+	r.set(live)
+	if !r.locked {
+		// Nobody answers requests to join an open room.
+		r.decideAll(Gone)
+	}
+	return r.locked
+}
+
+// SetLocked records that the room is being locked or unlocked, as live.Locked
+// says. Locking an unlocked room admits exactly the people present; locking it
+// again also keeps everyone already admitted. Call it before changing LiveKit,
+// and Invalidate the room if that fails, so a join that races the change is
+// judged by the new rule.
+func (h *Hub) SetLocked(name string, live Live) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.room(name)
+	if !r.is(live.SID) || (live.Locked && !r.locked) {
+		clear(r.admitted)
+	}
+	r.set(live)
+}
+
+// is reports whether the hub knows this run of the room.
+func (r *room) is(sid string) bool { return r.known && r.sid == sid }
+
+func (r *room) set(live Live) {
+	r.known, r.sid, r.locked = true, live.SID, live.Locked
+	for _, identity := range live.Present {
+		r.admitted[identity] = true
 	}
 }
 
@@ -163,6 +193,20 @@ func (h *Hub) Admit(name, identity string) {
 	h.room(name).admitted[identity] = true
 }
 
+// AdmitUnlocked lets identity into the room unless it is locked, and reports
+// whether it did. Checking and admitting are one step, so a guest who was about
+// to be let in when a host locks the room has to ask like everyone else.
+func (h *Hub) AdmitUnlocked(name, identity string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.room(name)
+	if r.known && r.locked {
+		return false
+	}
+	r.admitted[identity] = true
+	return true
+}
+
 // Remove refuses identity in the room for BanWindow.
 func (h *Hub) Remove(name, identity string) {
 	h.mu.Lock()
@@ -172,10 +216,10 @@ func (h *Hub) Remove(name, identity string) {
 	delete(r.admitted, identity)
 }
 
-// Allowed reports whether a guest with identity may be in the room. When the
-// hub does not know whether the room is locked, known is false and the caller
-// must Load it first.
-func (h *Hub) Allowed(name, identity string) (allowed, known bool) {
+// Allowed reports whether a guest with identity may be in the run of the room
+// that LiveKit calls sid. When the hub does not know whether it is locked,
+// known is false and the caller must Load it first.
+func (h *Hub) Allowed(name, sid, identity string) (allowed, known bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r := h.rooms[name]
@@ -185,7 +229,7 @@ func (h *Hub) Allowed(name, identity string) (allowed, known bool) {
 	if until, ok := r.removed[identity]; ok && h.now().Before(until) {
 		return false, true
 	}
-	if !r.known {
+	if !r.is(sid) {
 		return false, false
 	}
 	return !r.locked || r.admitted[identity], true
@@ -216,21 +260,31 @@ func (h *Hub) HostArrived(name string) {
 	r.host = make(chan struct{})
 }
 
-// HostArrival returns a channel that is closed when a host next arrives.
-func (h *Hub) HostArrival(name string) <-chan struct{} {
+// WatchHost returns a channel that is closed when a host next arrives. Take it
+// before looking whether a host is there, or one arriving in between is missed.
+// Call stop when done with it.
+func (h *Hub) WatchHost(name string) (arrived <-chan struct{}, stop func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.room(name).host
+	r := h.room(name)
+	r.watching++
+	return r.host, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		r.watching--
+	}
 }
 
-// Forget drops what the hub knows about a room that has closed. Removals are
-// kept, because a removed person's token outlives the room. Anyone still
-// asking to join learns that the room is gone.
-func (h *Hub) Forget(name string) {
+// Forget drops what the hub knows about the run of the room that LiveKit calls
+// sid, which has closed. An empty sid means whichever run the hub knows. A late
+// notice about an earlier run leaves a room that has opened again alone.
+// Removals are kept, because a removed person's token outlives the room. Anyone
+// still asking to join learns that the room is gone.
+func (h *Hub) Forget(name, sid string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r := h.rooms[name]
-	if r == nil {
+	if r == nil || (sid != "" && r.known && r.sid != sid) {
 		return
 	}
 	r.known = false
@@ -239,8 +293,8 @@ func (h *Hub) Forget(name string) {
 	r.decideAll(Gone)
 }
 
-// Knock adds a request from name to join the room. The caller tells the
-// room's hosts.
+// Knock adds a request from name to join the room, unless it turns out to be
+// open. The caller tells the room's hosts.
 func (h *Hub) Knock(roomName, name string) (*Knock, error) {
 	id, err := newID()
 	if err != nil {
@@ -249,6 +303,9 @@ func (h *Hub) Knock(roomName, name string) (*Knock, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r := h.room(roomName)
+	if r.known && !r.locked {
+		return nil, ErrNotLocked
+	}
 	r.expire(h.now())
 	if len(r.knocks) >= MaxKnocks {
 		return nil, ErrTooManyKnocks
@@ -281,18 +338,16 @@ func (h *Hub) Resume(roomName, id string) (*Knock, bool) {
 	return nil, false
 }
 
-// Wait blocks until the request in roomName is answered, the room closes, ctx
-// ends or timeout passes, and reports which. An answer is given once.
-func (h *Hub) Wait(ctx context.Context, roomName string, k *Knock, timeout time.Duration) Outcome {
+// Wait blocks until the request in roomName is answered, the room closes or ctx
+// ends, and reports which. An answer is given once. When ctx was cancelled the
+// guest may be gone, so the answer stays for their next request.
+func (h *Hub) Wait(ctx context.Context, roomName string, k *Knock) Outcome {
 	h.mu.Lock()
 	k.waiting++
 	h.mu.Unlock()
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
 	case <-k.done:
-	case <-timer.C:
 	case <-ctx.Done():
 	}
 
@@ -300,7 +355,7 @@ func (h *Hub) Wait(ctx context.Context, roomName string, k *Knock, timeout time.
 	defer h.mu.Unlock()
 	k.waiting--
 	k.seen = h.now()
-	if k.outcome != Pending {
+	if k.outcome != Pending && !errors.Is(ctx.Err(), context.Canceled) {
 		if r := h.rooms[roomName]; r != nil {
 			delete(r.answered, k.ID)
 		}
@@ -347,7 +402,7 @@ func (h *Hub) Pending(roomName string) Knocks {
 	defer h.mu.Unlock()
 	r := h.rooms[roomName]
 	if r == nil {
-		return Knocks{Knocks: []Knock{}}
+		return Knocks{Version: h.firstVersion(), Knocks: []Knock{}}
 	}
 	r.expire(h.now())
 	out := Knocks{Version: r.version, Knocks: make([]Knock, 0, len(r.knocks))}
@@ -374,9 +429,7 @@ func (h *Hub) Sweep() []string {
 				delete(r.removed, identity)
 			}
 		}
-		if !r.known && len(r.removed) == 0 && len(r.knocks) == 0 && len(r.answered) == 0 {
-			// Waiters hold the old channel, so wake them before it is lost.
-			close(r.host)
+		if !r.known && r.watching == 0 && len(r.removed) == 0 && len(r.knocks) == 0 && len(r.answered) == 0 {
 			delete(h.rooms, name)
 		}
 	}

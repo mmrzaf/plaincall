@@ -17,8 +17,21 @@ var (
 	guest = rtc.Person{Identity: "p_guest", Role: rtc.RoleGuest}
 )
 
+// roomSID is LiveKit's name for the room in these tests.
+const roomSID = "RM_1"
+
+func openRoom(people ...rtc.Person) rtc.Presence {
+	p := rtc.Presence{Room: rtc.Room{SID: roomSID, Participants: len(people)}, People: people}
+	for _, person := range people {
+		p.MemberPresent = p.MemberPresent || person.Role == rtc.RoleMember
+	}
+	return p
+}
+
 func lockedRoom(people ...rtc.Person) rtc.Presence {
-	return rtc.Presence{Room: rtc.Room{Locked: true, Participants: len(people)}, MemberPresent: true, People: people}
+	p := openRoom(people...)
+	p.Locked = true
+	return p
 }
 
 // joinAsync starts a guest's join request and returns where its response will
@@ -30,7 +43,7 @@ func (h *harness) joinAsync(body string) <-chan *httptest.ResponseRecorder {
 }
 
 func (h *harness) webhook(kind rtc.EventKind, room string, p rtc.Person) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(map[string]string{"kind": string(kind), "room": room, "identity": p.Identity, "role": string(p.Role)})
+	body, _ := json.Marshal(map[string]string{"kind": string(kind), "room": room, "sid": roomSID, "identity": p.Identity, "role": string(p.Role)})
 	return h.post("/api/livekit/webhook", string(body), "Authorization", "signed")
 }
 
@@ -40,7 +53,7 @@ func TestWaitingGuestJoinsWhenHostArrives(t *testing.T) {
 	pending := h.joinAsync(`{"room":"standup","name":"Ada","wait":true}`)
 
 	time.Sleep(20 * time.Millisecond)
-	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host}})
+	h.lk.setPresence(openRoom(host))
 	started := time.Now()
 	h.webhook(rtc.EventParticipantJoined, "standup", host)
 
@@ -153,7 +166,7 @@ func TestUnlockAdmitsEveryoneAsking(t *testing.T) {
 	pending := h.joinAsync(`{"room":"standup","name":"Ada","wait":true}`)
 	time.Sleep(20 * time.Millisecond)
 
-	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host}})
+	h.lk.setPresence(openRoom(host))
 	if rec := h.post("/api/rooms/standup/lock", `{"locked":false}`, "Authorization", bearer(memberKey)); rec.Code != http.StatusNoContent {
 		t.Fatalf("unlock: %d", rec.Code)
 	}
@@ -194,7 +207,7 @@ func TestLockRefusesGuestsWhoWereNotInside(t *testing.T) {
 
 func TestRemovedGuestCannotReturn(t *testing.T) {
 	h := newHarness(t)
-	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host, guest}})
+	h.lk.setPresence(openRoom(host, guest))
 	h.post("/api/rooms/standup/kick", `{"identity":"p_guest"}`, "Authorization", bearer(memberKey))
 	h.webhook(rtc.EventParticipantJoined, "standup", guest)
 	if got := h.lk.removedCalls(); len(got) != 2 {
@@ -253,7 +266,7 @@ func (h *harness) rejoinAs(identity string, key ...string) *httptest.ResponseRec
 
 func TestJoinGivesAProofToRejoinWith(t *testing.T) {
 	h := newHarness(t)
-	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host}})
+	h.lk.setPresence(openRoom(host))
 	got := decode[joinResponse](t, h.post("/api/join", `{"room":"standup","name":"Ada"}`))
 	identity := h.lk.tokenCalls()[0].identity
 	if got.Rejoin != "rejoin:standup:"+identity+":guest" {
@@ -264,9 +277,9 @@ func TestJoinGivesAProofToRejoinWith(t *testing.T) {
 func TestGuestRejoinsLockedRoomWithoutAHost(t *testing.T) {
 	h := newHarness(t)
 	h.lk.setPresence(lockedRoom(host, guest))
-	h.srv.hub.Load("standup", true, []string{host.Identity, guest.Identity})
+	h.srv.hub.Load("standup", live(lockedRoom(host, guest)))
 	// The host left, and the guest's connection broke.
-	h.lk.setPresence(rtc.Presence{Room: rtc.Room{Locked: true, Participants: 1}, People: []rtc.Person{guest}})
+	h.lk.setPresence(lockedRoom(guest))
 
 	rec := h.rejoinAs(guest.Identity)
 	if rec.Code != http.StatusOK {
@@ -282,9 +295,9 @@ func TestGuestRejoinsLockedRoomWithoutAHost(t *testing.T) {
 
 func TestRejoinIsNotCountedAgainstAFullRoom(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.MaxParticipants = 2 })
-	h.lk.setPresence(rtc.Presence{Room: rtc.Room{Participants: 2}, MemberPresent: true, People: []rtc.Person{host, guest}})
+	h.lk.setPresence(openRoom(host, guest))
 	h.srv.hub.Admit("standup", guest.Identity)
-	h.srv.hub.Load("standup", false, []string{host.Identity, guest.Identity})
+	h.srv.hub.Load("standup", live(openRoom(host, guest)))
 	if rec := h.rejoinAs(guest.Identity); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -292,7 +305,7 @@ func TestRejoinIsNotCountedAgainstAFullRoom(t *testing.T) {
 
 func TestRemovedGuestCannotRejoin(t *testing.T) {
 	h := newHarness(t)
-	h.lk.setPresence(rtc.Presence{MemberPresent: true, People: []rtc.Person{host, guest}})
+	h.lk.setPresence(openRoom(host, guest))
 	h.post("/api/rooms/standup/kick", `{"identity":"p_guest"}`, "Authorization", bearer(memberKey))
 	expectError(t, h.rejoinAs(guest.Identity), http.StatusForbidden, "removed")
 	if len(h.lk.tokenCalls()) != 0 {
@@ -335,5 +348,79 @@ func TestRejoinProofMustMatchTheRoom(t *testing.T) {
 	for _, proof := range []string{"rejoin:other-room:p_ada:guest", "forged"} {
 		rec := h.post("/api/join", `{"room":"standup","name":"Ada","rejoin":"`+proof+`"}`)
 		expectError(t, rec, http.StatusBadRequest, "invalid_rejoin")
+	}
+}
+
+func TestHostArrivingDuringTheCheckIsNotMissed(t *testing.T) {
+	h := newHarness(t)
+	h.srv.wait = 5 * time.Second
+	// The host connects just after LiveKit answered that nobody is there.
+	h.lk.afterPresence = func() {
+		h.lk.setPresence(openRoom(host))
+		h.srv.hub.HostArrived("standup")
+	}
+	started := time.Now()
+	if rec := h.post("/api/join", `{"room":"standup","name":"Ada","wait":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if waited := time.Since(started); waited > time.Second {
+		t.Errorf("the guest waited %v for a host who was already there", waited)
+	}
+}
+
+func TestGuestBeingLetInAsTheRoomIsLockedHasToAsk(t *testing.T) {
+	h := newHarness(t)
+	h.lk.setPresence(openRoom(host))
+	h.lk.afterPresence = func() {
+		h.lk.setPresence(lockedRoom(host))
+		h.srv.hub.SetLocked("standup", live(lockedRoom(host)))
+	}
+	expectError(t, h.post("/api/join", `{"room":"standup","name":"Ada"}`), http.StatusConflict, "knocking")
+	if len(h.lk.tokenCalls()) != 0 {
+		t.Error("a guest got into a room that had just been locked")
+	}
+}
+
+func TestGuestComesBackAfterAnUnlockAndNoHost(t *testing.T) {
+	h := newHarness(t)
+	auth := []string{"Authorization", bearer(memberKey)}
+	h.lk.setPresence(openRoom(host, guest))
+	h.post("/api/rooms/standup/lock", `{"locked":true}`, auth...)
+	h.post("/api/rooms/standup/lock", `{"locked":false}`, auth...)
+	h.lk.setPresence(openRoom())
+	if rec := h.rejoinAs(guest.Identity); rec.Code != http.StatusOK {
+		t.Errorf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRejoiningAClosedRoomWaitsForAHost(t *testing.T) {
+	h := newHarness(t)
+	h.srv.hub.Load("standup", live(openRoom(host, guest)))
+	h.lk.setPresence(rtc.Presence{}) // LiveKit restarted and has no such room
+	expectError(t, h.rejoinAs(guest.Identity), http.StatusConflict, "waiting_for_host")
+}
+
+func TestLockingAMissingRoom(t *testing.T) {
+	h := newHarness(t)
+	expectError(t, h.post("/api/rooms/standup/lock", `{"locked":true}`, "Authorization", bearer(memberKey)), http.StatusNotFound, "not_found")
+}
+
+func TestDrainAnswersWaitingGuests(t *testing.T) {
+	h := newHarness(t)
+	h.srv.wait = time.Minute
+	forHost := h.joinAsync(`{"room":"standup","name":"Ada","wait":true}`)
+	time.Sleep(20 * time.Millisecond)
+	h.lk.setPresence(lockedRoom(host))
+	asking := h.joinAsync(`{"room":"standup","name":"Bo","wait":true}`)
+	time.Sleep(20 * time.Millisecond)
+	h.lk.setPresence(rtc.Presence{})
+	h.srv.Drain()
+	for code, pending := range map[string]<-chan *httptest.ResponseRecorder{"waiting_for_host": forHost, "knocking": asking} {
+		select {
+		case rec := <-pending:
+			expectError(t, rec, http.StatusConflict, code)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("a guest is still held after the drain, want %s", code)
+		}
 	}
 }

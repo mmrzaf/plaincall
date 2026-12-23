@@ -28,8 +28,9 @@ const (
 	// Wrong keys allowed per client address every ten minutes.
 	keyFailuresPer10Minutes = 10
 	// How long a guest's join request waits for a host or an answer before
-	// the browser is told to ask again. It stays below the server's write
-	// timeout and common proxy timeouts.
+	// the browser is told to ask again. It stays well below the HTTP server's
+	// write timeout, to leave time for LiveKit's answers, and below common
+	// proxy timeouts.
 	defaultWaitTimeout = 25 * time.Second
 	// How often abandoned join requests and expired removals are cleared.
 	sweepInterval = 5 * time.Second
@@ -79,6 +80,9 @@ type Server struct {
 	failures *ratelimit.Limiter
 	hub      *rooms.Hub
 	wait     time.Duration
+	// draining ends every guest's wait when the server shuts down.
+	draining context.Context
+	drain    context.CancelFunc
 	brand    branding
 	// index is the app's index page with the brand in it, or nil when the
 	// app has not been built.
@@ -108,6 +112,7 @@ func New(opts Options) *Server {
 	if registry == nil {
 		registry = metrics.New()
 	}
+	draining, drain := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:      opts.Config,
 		lk:       opts.LiveKit,
@@ -117,6 +122,8 @@ func New(opts Options) *Server {
 		failures: ratelimit.New(keyFailuresPer10Minutes, 10*time.Minute),
 		hub:      rooms.New(),
 		wait:     wait,
+		draining: draining,
+		drain:    drain,
 		brand:    newBranding(opts.Config.Brand),
 		metrics:  newInstruments(registry),
 	}
@@ -133,6 +140,10 @@ func New(opts Options) *Server {
 	s.packed = packAssets(opts.Assets)
 	return s
 }
+
+// Drain answers every waiting guest at once, so a shutdown does not have to
+// outlast their requests. Their browsers ask again until a server is back.
+func (s *Server) Drain() { s.drain() }
 
 // Maintain clears abandoned join requests and expired removals until ctx
 // ends, and tells hosts when the requests in their room change.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -16,6 +17,13 @@ const KnocksTopic = "plaincall.knocks"
 
 // announceTimeout bounds telling hosts about join requests.
 const announceTimeout = 5 * time.Second
+
+// joiner is someone asking to join a room.
+type joiner struct {
+	room, name, identity string
+	// returning is true for someone who proved they were in the room before.
+	returning bool
+}
 
 // join issues a LiveKit token. Members present a key and may always join.
 // Guests join an unlocked room while a host is in it. A locked room makes them
@@ -44,24 +52,31 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name", "Enter a name of up to 40 characters.")
 		return
 	}
-	var identity string
+	j := joiner{room: room, name: name}
 	if req.Rejoin != "" {
 		proof, err := s.lk.ReadRejoin(req.Rejoin)
 		if err != nil || proof.Room != room {
 			writeError(w, http.StatusBadRequest, "invalid_rejoin", "Join the call again.")
 			return
 		}
-		identity = proof.Identity
+		j.identity, j.returning = proof.Identity, true
+	} else {
+		identity, err := rtc.NewIdentity()
+		if err != nil {
+			s.joinFailed(w, err)
+			return
+		}
+		j.identity = identity
 	}
 	if req.Key == "" {
-		if identity != "" && s.rejoinGuest(w, r, room, name, identity) {
+		if j.returning && s.rejoinGuest(w, r, j) {
 			return
 		}
 		wait := time.Duration(0)
 		if req.Wait {
 			wait = s.wait
 		}
-		s.admitGuest(w, r, room, name, identity, req.Request, wait)
+		s.admitGuest(w, r, j, req.Request, wait)
 		return
 	}
 	label, ok := s.authenticate(w, r, req.Key)
@@ -75,91 +90,130 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.expectWebhooks()
-	s.issue(w, room, name, identity, rtc.RoleMember, state)
+	if s.full(w, j, state) {
+		return
+	}
+	s.issue(w, j, rtc.RoleMember)
+}
+
+// look reads the room from LiveKit, tells the hub, and reports whether guests
+// have to ask to join. It writes the error response itself when LiveKit does
+// not answer.
+func (s *Server) look(w http.ResponseWriter, r *http.Request, room string) (presence rtc.Presence, locked, ok bool) {
+	presence, err := s.lk.Presence(r.Context(), room)
+	if err != nil {
+		s.livekitFailed(w, "check room", err)
+		return presence, false, false
+	}
+	return presence, s.hub.Load(room, live(presence)), true
+}
+
+// live is a room's presence as the hub takes it.
+func live(p rtc.Presence) rooms.Live {
+	return rooms.Live{SID: p.SID, Locked: p.Locked, Present: rtc.Identities(p.People)}
 }
 
 // rejoinGuest answers a guest coming back after their connection broke, and
 // reports whether it did. A guest the room has no record of goes through
 // admission again, keeping their identity.
-func (s *Server) rejoinGuest(w http.ResponseWriter, r *http.Request, room, name, identity string) bool {
-	admitted, removed := s.hub.Returning(room, identity)
+func (s *Server) rejoinGuest(w http.ResponseWriter, r *http.Request, j joiner) bool {
+	presence, _, ok := s.look(w, r, j.room)
+	if !ok {
+		return true
+	}
+	admitted, removed := s.hub.Returning(j.room, j.identity)
 	if removed {
 		writeError(w, http.StatusForbidden, "removed", "A host removed you from this call.")
 		return true
 	}
-	if !admitted {
+	if !admitted || presence.SID == "" {
 		return false
 	}
-	presence, err := s.lk.Presence(r.Context(), room)
-	if err != nil {
-		s.livekitFailed(w, "check room", err)
-		return true
-	}
-	s.issue(w, room, name, identity, rtc.RoleGuest, presence.Room)
+	s.issue(w, j, rtc.RoleGuest)
 	return true
 }
 
-// admitGuest lets a guest in once a host is there or answers. identity is
-// empty for a new guest, who gets a new one.
-func (s *Server) admitGuest(w http.ResponseWriter, r *http.Request, room, name, identity, request string, wait time.Duration) {
-	ctx := r.Context()
-	deadline := time.Now().Add(wait)
+// admitGuest lets a guest in once a host is there or answers.
+func (s *Server) admitGuest(w http.ResponseWriter, r *http.Request, j joiner, request string, wait time.Duration) {
+	waiting, stop := s.waitContext(r.Context(), wait)
+	defer stop()
 	if request != "" {
-		if k, ok := s.hub.Resume(room, request); ok {
-			s.awaitAnswer(w, r, room, name, identity, k, deadline)
+		if k, ok := s.hub.Resume(j.room, request); ok {
+			s.awaitAnswer(waiting, w, r, j, k)
 			return
 		}
 		// The request expired. Start again as if it never existed.
 	}
+	// The hub decides whether the room is locked, and its record may change
+	// between any two steps here. Whenever it did, look again.
 	for {
-		presence, err := s.lk.Presence(ctx, room)
-		if err != nil {
-			s.livekitFailed(w, "check room", err)
+		arrived, unwatch := s.hub.WatchHost(j.room)
+		presence, locked, ok := s.look(w, r, j.room)
+		if !ok {
+			unwatch()
 			return
 		}
-		s.hub.Load(room, presence.Locked, rtc.Identities(presence.People))
 		switch {
-		case presence.Locked:
-			k, err := s.hub.Knock(room, name)
+		case locked:
+			unwatch()
+			k, err := s.hub.Knock(j.room, j.name)
+			if errors.Is(err, rooms.ErrNotLocked) {
+				continue
+			}
 			if err != nil {
 				writeError(w, http.StatusTooManyRequests, "too_many_knocks", "Too many people are asking to join. Try again later.")
 				return
 			}
-			s.announceKnocks(room)
-			s.awaitAnswer(w, r, room, name, identity, k, deadline)
+			s.announceKnocks(j.room)
+			s.awaitAnswer(waiting, w, r, j, k)
 			return
 		case presence.MemberPresent:
-			s.issue(w, room, name, identity, rtc.RoleGuest, presence.Room)
+			unwatch()
+			if s.full(w, j, presence.Room) {
+				return
+			}
+			if !s.hub.AdmitUnlocked(j.room, j.identity) {
+				continue
+			}
+			s.issue(w, j, rtc.RoleGuest)
 			return
 		}
 
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			writeError(w, http.StatusConflict, "waiting_for_host", "The host has not arrived yet.")
-			return
+		if waiting.Err() == nil {
+			select {
+			case <-arrived:
+			case <-waiting.Done():
+			}
+			unwatch()
+			if r.Context().Err() != nil {
+				return
+			}
+			continue
 		}
-		timer := time.NewTimer(remaining)
-		select {
-		case <-s.hub.HostArrival(room):
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		}
-		timer.Stop()
+		unwatch()
+		writeError(w, http.StatusConflict, "waiting_for_host", "The host has not arrived yet.")
+		return
 	}
 }
 
+// waitContext bounds how long a guest's request may wait. It also ends when
+// the guest goes away and when the server shuts down.
+func (s *Server) waitContext(ctx context.Context, wait time.Duration) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	stop := context.AfterFunc(s.draining, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // awaitAnswer waits for a host to answer a request to join.
-func (s *Server) awaitAnswer(w http.ResponseWriter, r *http.Request, room, name, identity string, k *rooms.Knock, deadline time.Time) {
-	switch s.hub.Wait(r.Context(), room, k, time.Until(deadline)) {
+func (s *Server) awaitAnswer(waiting context.Context, w http.ResponseWriter, r *http.Request, j joiner, k *rooms.Knock) {
+	switch s.hub.Wait(waiting, j.room, k) {
 	case rooms.Admitted:
-		presence, err := s.lk.Presence(r.Context(), room)
-		if err != nil {
-			s.livekitFailed(w, "check room", err)
+		presence, _, ok := s.look(w, r, j.room)
+		if !ok || s.full(w, j, presence.Room) {
 			return
 		}
-		s.issue(w, room, name, identity, rtc.RoleGuest, presence.Room)
+		s.hub.Admit(j.room, j.identity)
+		s.issue(w, j, rtc.RoleGuest)
 	case rooms.Denied:
 		writeError(w, http.StatusForbidden, "denied", "A host did not let you in.")
 	case rooms.Gone:
@@ -172,38 +226,38 @@ func (s *Server) awaitAnswer(w http.ResponseWriter, r *http.Request, room, name,
 	}
 }
 
-// issue writes a join token, and a proof to rejoin with, for a participant in
-// a room in state. identity is empty for a new participant, who gets a new
-// one. A guest's identity is admitted before the token exists, so a host's
-// answer to let someone into a locked room holds when they connect.
-func (s *Server) issue(w http.ResponseWriter, room, name, identity string, role rtc.Role, state rtc.Room) {
-	// Someone coming back may still be counted in the room, on the connection
-	// that broke. LiveKit replaces it when they connect again.
-	if state.Participants >= s.cfg.MaxParticipants && identity == "" {
-		writeError(w, http.StatusConflict, "room_full", "This room is full.")
+// full refuses a newcomer when the room has no place left, and reports whether
+// it did. Someone coming back may still be counted in the room, on the
+// connection that broke. LiveKit replaces it when they connect again.
+func (s *Server) full(w http.ResponseWriter, j joiner, state rtc.Room) bool {
+	if j.returning || state.Participants < s.cfg.MaxParticipants {
+		return false
+	}
+	writeError(w, http.StatusConflict, "room_full", "This room is full.")
+	return true
+}
+
+// issue writes a join token, and a proof to rejoin with. A guest must be
+// admitted to the hub before, so that being let into a locked room holds when
+// they connect.
+func (s *Server) issue(w http.ResponseWriter, j joiner, role rtc.Role) {
+	token, err := s.lk.JoinToken(j.room, j.identity, j.name, role)
+	if err != nil {
+		s.joinFailed(w, err)
 		return
 	}
-	var err error
-	if identity == "" {
-		identity, err = rtc.NewIdentity()
-	}
-	if err == nil && role == rtc.RoleGuest {
-		s.hub.Admit(room, identity)
-	}
-	var token, rejoin string
-	if err == nil {
-		token, err = s.lk.JoinToken(room, identity, name, role)
-	}
-	if err == nil {
-		rejoin, err = s.lk.RejoinProof(room, identity, role)
-	}
+	rejoin, err := s.lk.RejoinProof(j.room, j.identity, role)
 	if err != nil {
-		s.log.Error("issue join token", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "Could not join the room.")
+		s.joinFailed(w, err)
 		return
 	}
 	s.metrics.tokens.Inc(string(role))
 	writeJSON(w, http.StatusOK, joinResponse{URL: s.cfg.LiveKitURL, Token: token, Role: role, Rejoin: rejoin})
+}
+
+func (s *Server) joinFailed(w http.ResponseWriter, err error) {
+	s.log.Error("issue join token", "error", err)
+	writeError(w, http.StatusInternalServerError, "internal", "Could not join the room.")
 }
 
 // announceKnocks sends the room's pending requests to every host in it.

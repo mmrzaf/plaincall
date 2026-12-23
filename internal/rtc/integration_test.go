@@ -78,16 +78,17 @@ func TestLiveKitRoomLifecycle(t *testing.T) {
 	}
 
 	// A second OpenRoom returns the room as it is, lock included.
-	if _, err := c.OpenRoom(ctx, room, 6); err != nil {
-		t.Fatalf("OpenRoom: %v", err)
+	first, err := c.OpenRoom(ctx, room, 6)
+	if err != nil || first.SID == "" {
+		t.Fatalf("OpenRoom = %+v, %v", first, err)
 	}
 	if err := c.SetLocked(ctx, room, true); err != nil {
 		t.Fatalf("SetLocked: %v", err)
 	}
-	if again, err := c.OpenRoom(ctx, room, 6); err != nil || !again.Locked {
+	if again, err := c.OpenRoom(ctx, room, 6); err != nil || !again.Locked || again.SID != first.SID {
 		t.Errorf("a second OpenRoom = %+v, %v; the lock should survive", again, err)
 	}
-	if presence, err = c.Presence(ctx, room); err != nil || !presence.Locked {
+	if presence, err = c.Presence(ctx, room); err != nil || !presence.Locked || presence.SID != first.SID {
 		t.Errorf("Presence after locking = %+v, %v", presence, err)
 	}
 	if err := c.SetLocked(ctx, room, false); err != nil {
@@ -105,6 +106,10 @@ func TestLiveKitRoomLifecycle(t *testing.T) {
 	}
 	if err := c.End(ctx, room); !errors.Is(err, ErrNotFound) {
 		t.Errorf("End of a closed room = %v, want ErrNotFound", err)
+	}
+	// Opened again, it is another run of the room, and unlocked.
+	if next, err := c.OpenRoom(ctx, room, 6); err != nil || next.SID == first.SID || next.Locked {
+		t.Errorf("reopened room = %+v, %v; the first was %s", next, err, first.SID)
 	}
 }
 

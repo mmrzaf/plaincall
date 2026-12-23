@@ -137,7 +137,7 @@ func (s *Server) end(w http.ResponseWriter, r *http.Request) {
 		s.livekitFailed(w, "end room", err)
 		return
 	}
-	s.hub.Forget(room)
+	s.hub.Forget(room, "")
 	s.log.Info("room ended", "room", room, "key", label)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -151,14 +151,19 @@ func (s *Server) lock(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	people, err := s.lk.People(r.Context(), room)
+	presence, err := s.lk.Presence(r.Context(), room)
+	if err == nil && presence.SID == "" {
+		err = rtc.ErrNotFound
+	}
 	if err != nil {
-		s.livekitFailed(w, "list participants", err)
+		s.livekitFailed(w, "check room", err)
 		return
 	}
 	// The hub applies the new rule before LiveKit stores it, so nobody slips
 	// in between. Locking admits exactly the people inside now.
-	s.hub.SetLocked(room, req.Locked, rtc.Identities(people))
+	change := live(presence)
+	change.Locked = req.Locked
+	s.hub.SetLocked(room, change)
 	if err := s.lk.SetLocked(r.Context(), room, req.Locked); err != nil {
 		s.hub.Invalidate(room)
 		s.livekitFailed(w, "set room lock", err)

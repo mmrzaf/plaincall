@@ -156,7 +156,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Set `PLAINCALL_IMAGE` (for example `ghcr.io/mmrzaf/plaincall:1.0.0`) and `LIVEKIT_VERSION` in `.env` to control when versions change. Active calls are dropped while containers restart.
+Set `PLAINCALL_IMAGE` (for example `ghcr.io/mmrzaf/plaincall:1.0.0`) and `LIVEKIT_VERSION` in `.env` to control when versions change. Active calls are dropped while containers restart. Guests who are waiting keep waiting, since their browsers ask again. Reload tabs that were open before an upgrade, so everyone in a call runs the same version.
 
 When upgrading from a release before webhooks, take the new `compose.yml` and `livekit.yaml` from `deploy/` as well. `.env` needs no changes.
 
@@ -184,7 +184,7 @@ Tags with a suffix, such as `v1.0.0-beta.1`, are marked as pre-releases and do n
 
 ## Without Traefik
 
-Any reverse proxy that terminates TLS and forwards WebSockets works. Proxy the main name to `plaincall:8080` and the RTC name to `livekit:7880`. Keep `PLAINCALL_TRUST_PROXY_HEADERS=true` only if the proxy sets `X-Forwarded-For` itself.
+Any reverse proxy that terminates TLS and forwards WebSockets works. Proxy the main name to `plaincall:8080` and the RTC name to `livekit:7880`. Keep `PLAINCALL_TRUST_PROXY_HEADERS=true` only if the proxy sets `X-Forwarded-For` itself. PlainCall trusts the last address in it and nothing before. Waiting guests' requests are held for up to 25 seconds, and PlainCall ends any response after 45, so give the proxy a response timeout of at least 45 seconds.
 
 ## Troubleshooting
 
@@ -202,4 +202,4 @@ Any reverse proxy that terminates TLS and forwards WebSockets works. Proxy the m
 
 **The browser cannot use the camera or microphone.** Pages must be served over `https://`. Also check the browser's site permissions.
 
-**Everyone shares one rate limit.** Behind a proxy or CDN, set `PLAINCALL_TRUST_PROXY_HEADERS=true` so the client address is read from `X-Forwarded-For`. Make sure the proxy passes the real client address through.
+**Everyone shares one rate limit.** Behind a reverse proxy, set `PLAINCALL_TRUST_PROXY_HEADERS=true` so the client address is read from `X-Forwarded-For`. PlainCall uses the last address there, the one that connected to your proxy. With a CDN in front of the proxy that is the CDN's own address, so everyone who comes through the same CDN server shares a limit, unless your proxy is set up to put the real client address last.

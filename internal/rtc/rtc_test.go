@@ -202,9 +202,9 @@ func TestPresence(t *testing.T) {
 			`{"participants":[{"state":"DISCONNECTED","attributes":{"role":"member"}}]}`, Presence{}},
 		{"participant without attributes", `{"rooms":[{"name":"x"}]}`,
 			`{"participants":[{"state":"ACTIVE"}]}`, Presence{Room: Room{Participants: 1}}},
-		{"locked room", `{"rooms":[{"name":"x","metadata":"{\"locked\":true}"}]}`,
+		{"locked room", `{"rooms":[{"name":"x","metadata":"{\"locked\":true}","sid":"RM_1"}]}`,
 			`{"participants":[{"state":"ACTIVE","attributes":{"role":"member"}}]}`,
-			Presence{Room: Room{Locked: true, Participants: 1}, MemberPresent: true}},
+			Presence{Room: Room{SID: "RM_1", Locked: true, Participants: 1}, MemberPresent: true}},
 		{"unreadable metadata is unlocked", `{"rooms":[{"name":"x","metadata":"not json"}]}`,
 			`{"participants":[]}`, Presence{}},
 	}
@@ -385,6 +385,22 @@ func TestMuteGuests(t *testing.T) {
 	// microphone and dee has left.
 	if n != 1 || len(f.muted) != 1 || f.muted[0]["identity"] != "ann" {
 		t.Errorf("muted %d: %v", n, f.muted)
+	}
+}
+
+func TestMuteGuestsPassesOverSomeoneWhoLeft(t *testing.T) {
+	f, c := newFake(t)
+	f.responses["ListParticipants"] = `{"participants":[
+		{"identity":"ann","state":"ACTIVE","tracks":[{"sid":"TR_a","source":"MICROPHONE"}]},
+		{"identity":"bob","state":"ACTIVE","tracks":[{"sid":"TR_b","source":"MICROPHONE"}]}]}`
+	f.status["MutePublishedTrack"] = http.StatusNotFound
+	f.responses["MutePublishedTrack"] = `{"code":"not_found","msg":"participant does not exist"}`
+	n, err := c.MuteGuests(context.Background(), "standup")
+	if err != nil || n != 0 {
+		t.Errorf("MuteGuests = %d, %v", n, err)
+	}
+	if len(f.muted) != 2 {
+		t.Errorf("tried %d of 2 guests: one leaving must not leave the rest unmuted", len(f.muted))
 	}
 }
 

@@ -51,7 +51,7 @@ func TestReadWebhook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Event{ID: "EV_1", Kind: EventParticipantJoined, Room: "standup", Identity: "p_ada", Role: RoleGuest}
+	want := Event{Kind: EventParticipantJoined, Room: "standup", RoomSID: "RM_1", Identity: "p_ada", Role: RoleGuest}
 	if event != want {
 		t.Errorf("event = %+v, want %+v", event, want)
 	}

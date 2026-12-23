@@ -50,6 +50,9 @@ var ErrNotFound = errors.New("not found")
 
 // Room describes a room as LiveKit reports it.
 type Room struct {
+	// SID is LiveKit's name for this run of the room. It is empty when the room
+	// does not exist, and changes when it closes and opens again.
+	SID string
 	// Locked is true while new guests must ask to join.
 	Locked bool
 	// Participants is the number of people connected.
@@ -216,14 +219,14 @@ func (c *Client) lookup(ctx context.Context, room string) (Room, bool, error) {
 
 // liveRoom is the part of LiveKit's room description that PlainCall reads.
 type liveRoom struct {
+	SID      string `json:"sid"`
 	Metadata string `json:"metadata"`
 }
 
 // info reads the room's flags. LiveKit does not report who is in the room here,
 // so Participants is left for the caller to fill in.
 func (r liveRoom) info() Room {
-	m := parseMetadata(r.Metadata)
-	return Room{Locked: m.Locked}
+	return Room{SID: r.SID, Locked: parseMetadata(r.Metadata).Locked}
 }
 
 // Remove disconnects one participant from room.
@@ -247,7 +250,7 @@ func (c *Client) MuteMicrophone(ctx context.Context, room, identity string) erro
 }
 
 // MuteGuests mutes the microphone of everyone in room except members, and
-// returns how many were muted.
+// returns how many were muted. Someone who leaves meanwhile is passed over.
 func (c *Client) MuteGuests(ctx context.Context, room string) (int, error) {
 	people, err := c.participants(ctx, room)
 	if err != nil {
@@ -258,7 +261,11 @@ func (c *Client) MuteGuests(ctx context.Context, room string) (int, error) {
 		if p.Attributes[RoleAttribute] == string(RoleMember) || p.State == "DISCONNECTED" || p.microphone() == nil {
 			continue
 		}
-		if err := c.muteMicrophone(ctx, room, p); err != nil {
+		err := c.muteMicrophone(ctx, room, p)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
 			return muted, err
 		}
 		muted++
@@ -302,8 +309,9 @@ func (c *Client) People(ctx context.Context, room string) ([]Person, error) {
 }
 
 // SendData delivers a reliable data message on topic to the participants
-// named in to. Receivers see it as coming from the server, not from a
-// participant, so nobody in the room can forge one.
+// named in to. Receivers see it without a sender. A message from someone they
+// have not seen join yet looks the same, so it proves nothing: send only hints
+// that receivers check with PlainCall.
 func (c *Client) SendData(ctx context.Context, room, topic string, data []byte, to []string) error {
 	return c.call(ctx, "SendData", room, map[string]any{
 		"room":                  room,

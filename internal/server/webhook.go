@@ -36,7 +36,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	case rtc.EventParticipantJoined:
 		s.participantJoined(ctx, event)
 	case rtc.EventRoomFinished:
-		s.hub.Forget(event.Room)
+		s.hub.Forget(event.Room, event.RoomSID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -53,18 +53,22 @@ func (s *Server) participantJoined(ctx context.Context, event rtc.Event) {
 		return
 	}
 
-	allowed, known := s.hub.Allowed(event.Room, event.Identity)
+	allowed, known := s.hub.Allowed(event.Room, event.RoomSID, event.Identity)
 	if !known {
 		presence, err := s.lk.Presence(ctx, event.Room)
 		if err != nil {
 			s.log.Error("check room for a new participant", "room", event.Room, "error", err)
 			return
 		}
+		if presence.SID == "" {
+			return // the room has closed, and everyone in it is gone
+		}
 		// The newcomer is already listed. In a locked room they count as
 		// arriving after the lock, unless the hub let them in.
-		present := slices.DeleteFunc(rtc.Identities(presence.People), func(id string) bool { return id == event.Identity })
-		s.hub.Load(event.Room, presence.Locked, present)
-		allowed, _ = s.hub.Allowed(event.Room, event.Identity)
+		state := live(presence)
+		state.Present = slices.DeleteFunc(state.Present, func(id string) bool { return id == event.Identity })
+		s.hub.Load(event.Room, state)
+		allowed, _ = s.hub.Allowed(event.Room, presence.SID, event.Identity)
 	}
 	if allowed {
 		return

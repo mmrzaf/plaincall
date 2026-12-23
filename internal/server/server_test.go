@@ -28,9 +28,12 @@ type fakeLiveKit struct {
 	mu          sync.Mutex
 	presence    rtc.Presence
 	presenceErr error
-	actionErr   error
-	room        rtc.Room // what OpenRoom reports
-	openErr     error
+	// afterPresence runs once, after the next presence was read but before the
+	// caller sees it: a change that races the request.
+	afterPresence func()
+	actionErr     error
+	room          rtc.Room // what OpenRoom reports
+	openErr       error
 
 	presenceCalls int
 	opened        []openCall
@@ -85,9 +88,14 @@ func (f *fakeLiveKit) ReadRejoin(proof string) (rtc.Rejoin, error) {
 
 func (f *fakeLiveKit) Presence(context.Context, string) (rtc.Presence, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.presenceCalls++
-	return f.presence, f.presenceErr
+	presence, err, race := f.presence, f.presenceErr, f.afterPresence
+	f.afterPresence = nil
+	f.mu.Unlock()
+	if race != nil {
+		race()
+	}
+	return presence, err
 }
 
 // setPresence changes what the room looks like, safely while requests run.
@@ -110,7 +118,7 @@ func (f *fakeLiveKit) SendData(_ context.Context, room, topic string, data []byt
 	return f.actionErr
 }
 
-// ReadWebhook accepts a body of the form {"kind","room","identity","role"}
+// ReadWebhook accepts a body of the form {"kind","room","sid","identity","role"}
 // when the Authorization header is "signed". Real signature checks are tested
 // in the rtc package.
 func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
@@ -120,13 +128,14 @@ func (f *fakeLiveKit) ReadWebhook(r *http.Request) (rtc.Event, error) {
 	var body struct {
 		Kind     rtc.EventKind `json:"kind"`
 		Room     string        `json:"room"`
+		SID      string        `json:"sid"`
 		Identity string        `json:"identity"`
 		Role     rtc.Role      `json:"role"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		return rtc.Event{}, err
 	}
-	return rtc.Event{Kind: body.Kind, Room: body.Room, Identity: body.Identity, Role: body.Role}, nil
+	return rtc.Event{Kind: body.Kind, Room: body.Room, RoomSID: body.SID, Identity: body.Identity, Role: body.Role}, nil
 }
 
 func (f *fakeLiveKit) tokenCalls() []tokenCall {
@@ -492,6 +501,7 @@ func TestLimitKey(t *testing.T) {
 
 func TestMemberActions(t *testing.T) {
 	h := newHarness(t)
+	h.lk.setPresence(openRoom(host))
 	auth := []string{"Authorization", bearer(memberKey)}
 
 	if rec := h.post("/api/rooms/standup/kick", `{"identity":"p_abc"}`, auth...); rec.Code != http.StatusNoContent {
